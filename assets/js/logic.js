@@ -1,16 +1,34 @@
-/* Pula Finance — SANDBOX / TEST MODE pure logic. Simulated money only. */
+/* Zaka — Your Money. Your Opportunities.
+   Pure logic shared by the customer app and admin.
+   Truthful local-mode rules: nothing credits or debits a balance on a
+   customer action alone. Deposits and other payments stay
+   "Pending Verification" and withdrawals stay "Pending Processing"
+   until an admin verifies/processes them. Server verification is the
+   authority once the backend is deployed. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.PulaLogic = factory();
+  else root.ZakaLogic = factory();
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
+
+  var DEFAULT_CONFIG = {
+    feePercent: 20,               // loan fee %, shown transparently, not collected
+    promoEnabled: false,          // joining reward is OFF unless admin enables it
+    promoAmount: 100,             // P100 joining reward when promoEnabled
+    withdrawalMin: 200,           // minimum withdrawal P200
+    orangeReceivingNumber: '00000000', // admin-configurable; test destination
+    rewardAmount: 50
+  };
+
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
   function feeBreakdown(amount, feePercent) {
     var a = Math.max(0, Number(amount) || 0);
-    var pct = feePercent == null ? 20 : Math.max(0, Number(feePercent) || 0);
-    var fee = Math.round(a * pct) / 100; // a*pct/100 rounded to 2dp
-    fee = Math.round(fee * 100) / 100;
-    return { amount: a, feePercent: pct, fee: fee, net: Math.round((a - fee) * 100) / 100, totalRepayable: a };
+    var pct = feePercent == null ? DEFAULT_CONFIG.feePercent : Math.max(0, Number(feePercent) || 0);
+    var fee = round2(a * pct / 100);
+    return { amount: a, feePercent: pct, fee: fee, net: round2(a - fee), totalRepayable: a };
   }
+
   function mask(value, visible) {
     var s = String(value == null ? '' : value).replace(/\s+/g, '');
     var v = visible == null ? 3 : visible;
@@ -18,74 +36,180 @@
     if (s.length <= v) return '•'.repeat(s.length);
     return '•'.repeat(Math.max(3, s.length - v)) + s.slice(-v);
   }
-  function maskPhone(p) { var s=String(p||''); return s.length>6 ? s.slice(0,4)+' ••• '+s.slice(-3) : mask(s,3); }
+  function maskPhone(p) { var s = String(p || ''); return s.length > 6 ? s.slice(0, 4) + ' ••• ' + s.slice(-3) : mask(s, 3); }
+
   function reference(prefix, seed) {
-    var base = seed != null ? String(seed) : (Date.now().toString(36) + Math.random().toString(36).slice(2,8));
-    return (prefix || 'PF') + '-' + base.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
+    var base = seed != null ? String(seed) : (Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+    return (prefix || 'ZK') + '-' + base.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
   }
-  function isValidPin(pin) { return /^\d{4}$/.test(String(pin||'')); }
+
+  function isValidPin(pin) { return /^\d{4}$/.test(String(pin || '')); }
   function pinHashFormat(hash, salt) { return 'sha256$' + salt + '$' + hash; }
   function parsePinHash(stored) {
-    var p = String(stored||'').split('$');
-    return p.length===3 && p[0]==='sha256' ? { algo:p[0], salt:p[1], hash:p[2] } : null;
+    var p = String(stored || '').split('$');
+    return p.length === 3 && p[0] === 'sha256' ? { algo: p[0], salt: p[1], hash: p[2] } : null;
   }
-  function isBotswanaPhone(p) { return /^(\+267)?[27]\d{7}$/.test(String(p||'').replace(/[\s-]/g,'')); }
-  function normalisePhone(p) { var s=String(p||'').replace(/[\s-]/g,''); return s.startsWith('+267')?s:'+267'+s.replace(/^267/,''); }
-  function transferOutcome(amount, balance) {
-    var a=Number(amount)||0;
-    if (a<=0) return 'failed';
-    if (a > (Number(balance)||0)) return 'failed';
-    if (a > 5000) return 'pending';
-    return 'success';
+  function isBotswanaPhone(p) { return /^(\+267)?[27]\d{7}$/.test(String(p || '').replace(/[\s-]/g, '')); }
+  function normalisePhone(p) { var s = String(p || '').replace(/[\s-]/g, ''); return s.startsWith('+267') ? s : '+267' + s.replace(/^267/, ''); }
+
+  function formatBWP(n) {
+    var v = Number(n) || 0;
+    return (v < 0 ? '-P' : 'P') + Math.abs(v).toLocaleString('en-BW', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
-  function formatBWP(n) { return 'BWP ' + (Number(n)||0).toLocaleString('en-BW',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  var formatMoney = formatBWP;
+
+  /* The default receiving number is a test destination, never a real
+     account. Wherever it is shown it must be identified as such. */
+  function isTestDestination(number) {
+    return String(number == null ? '' : number).replace(/\D/g, '') === '00000000';
+  }
+
   function savingsProjection(principal, monthly, months, annualRatePct) {
-    var bal=Number(principal)||0, m=Number(monthly)||0, r=(Number(annualRatePct)||0)/100/12;
-    for (var i=0;i<(Number(months)||0);i++) bal = bal*(1+r)+m;
-    var contributed=(Number(principal)||0)+m*(Number(months)||0);
-    return { projected: Math.round(bal*100)/100, contributed: contributed, growth: Math.round((bal-contributed)*100)/100 };
+    var bal = Number(principal) || 0, m = Number(monthly) || 0, r = (Number(annualRatePct) || 0) / 100 / 12;
+    for (var i = 0; i < (Number(months) || 0); i++) bal = bal * (1 + r) + m;
+    var contributed = (Number(principal) || 0) + m * (Number(months) || 0);
+    return { projected: round2(bal), contributed: contributed, growth: round2(bal - contributed) };
   }
-  var TX_CATEGORIES=['Welcome Bonus','Demo Deposits','Demo Withdrawals','Loan Fee Simulations','Loan Disbursement Simulations','Transfers','Rewards'];
-  function round2(n){return Math.round((Number(n)||0)*100)/100;}
-  function walletBreakdown(transactions){
-    var out={welcomeBonus:0,deposits:0,withdrawals:0,loanFees:0,disbursements:0,transfers:0,rewards:0};
-    (transactions||[]).forEach(function(t){if(/fail/i.test(t.status||''))return;var a=Math.abs(Number(t.amount)||0);
-      if(t.category==='Welcome Bonus')out.welcomeBonus=round2(out.welcomeBonus+a);
-      else if(t.category==='Demo Deposits')out.deposits=round2(out.deposits+a);
-      else if(t.category==='Demo Withdrawals')out.withdrawals=round2(out.withdrawals+a);
-      else if(t.category==='Loan Fee Simulations'||t.category==='Demo Payment')out.loanFees=round2(out.loanFees+a);
-      else if(t.category==='Loan Disbursement Simulations')out.disbursements=round2(out.disbursements+a);
-      else if(t.category==='Transfers')out.transfers=round2(out.transfers+a);
-      else if(t.category==='Rewards')out.rewards=round2(out.rewards+a);});
-    return out;}
-  function validateWithdrawal(amount,balance,min){
-    var a=Number(amount),m=min==null?200:Number(min);
-    if(!Number.isFinite(a)||a<=0)return{ok:false,error:'Enter a valid demo withdrawal amount.'};
-    if(a<m)return{ok:false,error:'Minimum demo withdrawal is '+formatBWP(m)+'.'};
-    if(round2(a)>round2(balance))return{ok:false,error:'Amount exceeds your available DEMO BWP balance.'};
-    return{ok:true,amount:round2(a)};}
-  /* Pure demo-wallet journey mirror. Server is authority when deployed;
-     localStorage sandbox can be edited by the device owner and is not secure. */
-  function createDemoWallet(){return{balance:0,welcomeBonusGranted:false,transactions:[],seenKeys:{}};}
-  function walletTx(w,key,type,category,amount,status){
-    if(key&&w.seenKeys[key])return{duplicate:true,transaction:w.seenKeys[key],balance:w.balance};
-    var t={id:reference('DEMO',key||undefined),type:type,category:category,amount:round2(amount),status:status||'Success',date:new Date().toISOString()};
-    w.balance=round2(w.balance+Number(amount));w.transactions.unshift(t);if(key)w.seenKeys[key]=t;
-    return{duplicate:false,transaction:t,balance:w.balance};}
-  function grantWelcomeBonus(w,amount){
-    if(w.welcomeBonusGranted)return{duplicate:true,balance:w.balance};
-    w.welcomeBonusGranted=true;return walletTx(w,'welcome-bonus','Welcome Bonus','Welcome Bonus',amount==null?100:amount,'Success');}
-  function demoDeposit(w,amount,key){
-    var a=Number(amount);if(!Number.isFinite(a)||a<=0)return{ok:false,error:'Enter a valid demo deposit amount.'};
-    return Object.assign({ok:true},walletTx(w,key,'Demo Deposit','Demo Deposits',round2(a),'Success'));}
-  function payLoanFeeFromWallet(w,fee,key){
-    var f=round2(fee);if(f<0)return{ok:false,error:'Invalid simulated fee.'};
-    if(key&&w.seenKeys[key])return{ok:true,duplicate:true,transaction:w.seenKeys[key],balance:w.balance};
-    if(f>w.balance)return{ok:false,error:'Insufficient DEMO BWP balance for the simulated loan fee.',shortfall:round2(f-w.balance)};
-    return Object.assign({ok:true},walletTx(w,key,'Loan Fee Simulation','Loan Fee Simulations',-f,'Success'));}
-  function demoWithdraw(w,amount,key,min){
-    if(key&&w.seenKeys[key])return{ok:true,duplicate:true,transaction:w.seenKeys[key],balance:w.balance};
-    var v=validateWithdrawal(amount,w.balance,min);if(!v.ok)return v;
-    return Object.assign({ok:true},walletTx(w,key,'Demo Withdrawal','Demo Withdrawals',-v.amount,'Demo Withdrawal Completed'));}
-  return { feeBreakdown, mask, maskPhone, reference, isValidPin, pinHashFormat, parsePinHash, isBotswanaPhone, normalisePhone, transferOutcome, formatBWP, savingsProjection, TX_CATEGORIES, walletBreakdown, validateWithdrawal, createDemoWallet, grantWelcomeBonus, demoDeposit, payLoanFeeFromWallet, demoWithdraw };
+
+  var TX_CATEGORIES = ['Joining Reward', 'Deposits', 'Withdrawals', 'Loan Fees',
+    'Transfers', 'Bills', 'Airtime', 'Savings', 'Rewards', 'Loans'];
+  var LOAN_STATUSES = ['Submitted', 'Under Review', 'Approved', 'Rejected'];
+
+  /* Breakdown counts only verified/completed movements. Pending items are
+     reported separately and never counted as money received or sent. */
+  function walletBreakdown(transactions) {
+    var out = { joiningReward: 0, deposits: 0, withdrawals: 0, loanFees: 0,
+      transfers: 0, bills: 0, airtime: 0, savings: 0, rewards: 0,
+      pendingVerification: 0, pendingProcessing: 0 };
+    (transactions || []).forEach(function (t) {
+      var a = Math.abs(Number(t.amount) || 0), st = String(t.status || '');
+      if (/pending verification/i.test(st)) { out.pendingVerification = round2(out.pendingVerification + a); return; }
+      if (/pending processing/i.test(st)) { out.pendingProcessing = round2(out.pendingProcessing + a); return; }
+      if (!/verified|completed|credited/i.test(st)) return;
+      if (t.category === 'Joining Reward') out.joiningReward = round2(out.joiningReward + a);
+      else if (t.category === 'Deposits') out.deposits = round2(out.deposits + a);
+      else if (t.category === 'Withdrawals') out.withdrawals = round2(out.withdrawals + a);
+      else if (t.category === 'Loan Fees') out.loanFees = round2(out.loanFees + a);
+      else if (t.category === 'Transfers') out.transfers = round2(out.transfers + a);
+      else if (t.category === 'Bills') out.bills = round2(out.bills + a);
+      else if (t.category === 'Airtime') out.airtime = round2(out.airtime + a);
+      else if (t.category === 'Savings') out.savings = round2(out.savings + a);
+      else if (t.category === 'Rewards') out.rewards = round2(out.rewards + a);
+    });
+    return out;
+  }
+
+  function validateWithdrawal(amount, balance, min) {
+    var a = Number(amount), m = min == null ? DEFAULT_CONFIG.withdrawalMin : Number(min);
+    if (!Number.isFinite(a) || a <= 0) return { ok: false, error: 'Enter a valid withdrawal amount.' };
+    if (a < m) return { ok: false, error: 'Minimum withdrawal is ' + formatBWP(m) + '.' };
+    if (round2(a) > round2(balance)) return { ok: false, error: 'Amount exceeds your available balance of ' + formatBWP(balance) + '.' };
+    return { ok: true, amount: round2(a) };
+  }
+  function validatePayment(amount, balance) {
+    var a = Number(amount);
+    if (!Number.isFinite(a) || a <= 0) return { ok: false, error: 'Enter a valid amount.' };
+    if (round2(a) > round2(balance)) return { ok: false, error: 'Amount exceeds your available balance of ' + formatBWP(balance) + '.' };
+    return { ok: true, amount: round2(a) };
+  }
+  /* A customer payment request is never an instant success. */
+  function paymentOutcome(amount, balance) {
+    return validatePayment(amount, balance).ok ? 'pending' : 'failed';
+  }
+
+  /* --- Local wallet journey. Balances change only on admin verification,
+         admin processing, or an admin-enabled joining reward. --- */
+  function createWallet() { return { balance: 0, joiningRewardGranted: false, transactions: [], seenKeys: {} }; }
+
+  function recordTx(w, key, type, category, amount, status, desc) {
+    if (key && w.seenKeys[key]) return { duplicate: true, transaction: w.seenKeys[key], balance: w.balance };
+    var t = { id: reference('ZK', key || undefined), type: type, category: category,
+      amount: round2(amount), status: status, desc: desc || type,
+      date: new Date().toISOString(), idempotencyKey: key || null };
+    w.transactions.unshift(t);
+    if (key) w.seenKeys[key] = t;
+    return { duplicate: false, transaction: t, balance: w.balance };
+  }
+
+  /* Joining reward: credited ONLY when admin config promoEnabled is true. */
+  function grantJoiningReward(w, amount, promoEnabled) {
+    if (!promoEnabled) return { ok: false, granted: false, balance: w.balance };
+    if (w.joiningRewardGranted) return { ok: true, granted: false, duplicate: true, balance: w.balance };
+    w.joiningRewardGranted = true;
+    var a = round2(amount == null ? DEFAULT_CONFIG.promoAmount : amount);
+    w.balance = round2(w.balance + a);
+    var r = recordTx(w, 'joining-reward', 'Joining Reward', 'Joining Reward', a, 'Credited',
+      'Joining reward credited under an admin-enabled promotion.');
+    return Object.assign({ ok: true, granted: true }, r);
+  }
+
+  /* Deposit request: recorded as Pending Verification, balance untouched. */
+  function requestDeposit(w, amount, key) {
+    var a = Number(amount);
+    if (!Number.isFinite(a) || a <= 0) return { ok: false, error: 'Enter a valid deposit amount.' };
+    return Object.assign({ ok: true }, recordTx(w, key, 'Deposit', 'Deposits', round2(a),
+      'Pending Verification', 'Deposit awaiting verification. Balance is credited only after verification.'));
+  }
+
+  /* Withdrawal request: checked against balance, NOT deducted. Funds are
+     reserved/deducted only when an admin processes the request. */
+  function requestWithdrawal(w, amount, key, min) {
+    if (key && w.seenKeys[key]) return { ok: true, duplicate: true, transaction: w.seenKeys[key], balance: w.balance };
+    var v = validateWithdrawal(amount, w.balance, min);
+    if (!v.ok) return v;
+    return Object.assign({ ok: true }, recordTx(w, key, 'Withdrawal', 'Withdrawals', -v.amount,
+      'Pending Processing', 'Withdrawal request awaiting processing. No funds have been sent or deducted yet.'));
+  }
+
+  /* Transfers, bills, airtime, savings moves, rewards, repayments:
+     recorded as Pending Verification, balance untouched. */
+  function requestPayment(w, type, category, signedAmount, key, desc) {
+    var a = round2(signedAmount);
+    if (!a) return { ok: false, error: 'Enter a valid amount.' };
+    if (a < 0 && Math.abs(a) > round2(w.balance))
+      return { ok: false, error: 'Amount exceeds your available balance of ' + formatBWP(w.balance) + '.' };
+    return Object.assign({ ok: true }, recordTx(w, key, type, category, a,
+      'Pending Verification', desc || 'Awaiting verification. No money has moved yet.'));
+  }
+
+  function findTx(w, id) { return (w.transactions || []).find(function (t) { return t.id === id; }); }
+
+  /* Admin verifies a pending payment/deposit: this is the moment the
+     signed amount is applied to the balance, exactly once. */
+  function verifyTransaction(w, id) {
+    var t = findTx(w, id);
+    if (!t) return { ok: false, error: 'Transaction not found.' };
+    if (t.status !== 'Pending Verification') return { ok: false, error: 'Only a Pending Verification item can be verified.' };
+    if (round2(w.balance + t.amount) < 0) return { ok: false, error: 'Insufficient balance to verify this payment.' };
+    w.balance = round2(w.balance + t.amount);
+    t.status = 'Verified'; t.verifiedAt = new Date().toISOString();
+    return { ok: true, transaction: t, balance: w.balance };
+  }
+
+  /* Admin processes a pending withdrawal: deducts only now, only if the
+     balance still covers it. */
+  function processWithdrawal(w, id) {
+    var t = findTx(w, id);
+    if (!t) return { ok: false, error: 'Transaction not found.' };
+    if (t.status !== 'Pending Processing') return { ok: false, error: 'Only a Pending Processing withdrawal can be processed.' };
+    if (Math.abs(t.amount) > round2(w.balance)) return { ok: false, error: 'Insufficient balance to process this withdrawal.' };
+    w.balance = round2(w.balance + t.amount); // amount is negative
+    t.status = 'Completed'; t.processedAt = new Date().toISOString();
+    return { ok: true, transaction: t, balance: w.balance };
+  }
+
+  function rejectTransaction(w, id) {
+    var t = findTx(w, id);
+    if (!t) return { ok: false, error: 'Transaction not found.' };
+    if (!/^Pending/.test(t.status)) return { ok: false, error: 'Only a pending item can be rejected.' };
+    t.status = 'Rejected'; t.rejectedAt = new Date().toISOString();
+    return { ok: true, transaction: t, balance: w.balance };
+  }
+
+  return { DEFAULT_CONFIG, feeBreakdown, mask, maskPhone, reference, isValidPin,
+    pinHashFormat, parsePinHash, isBotswanaPhone, normalisePhone, formatBWP, formatMoney,
+    isTestDestination, savingsProjection, TX_CATEGORIES, LOAN_STATUSES, walletBreakdown,
+    validateWithdrawal, validatePayment, paymentOutcome, createWallet, recordTx,
+    grantJoiningReward, requestDeposit, requestWithdrawal, requestPayment,
+    verifyTransaction, processWithdrawal, rejectTransaction };
 });

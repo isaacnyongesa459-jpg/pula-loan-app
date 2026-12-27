@@ -1,8 +1,16 @@
-// Pula Finance Botswana — SANDBOX / TEST MODE schema.
-// All balances, loans and transfers are simulated. No real lending,
-// no real Orange Money / banking integration. verificationStatus is
-// UNVERIFIED unless a real, licensed KYC process is implemented later;
-// nothing in this codebase may mark an unverified person as verified.
+// Zaka — "Your Money. Your Opportunities."
+// Wallet ledger with manual-verification money movement:
+//  - deposits are PaymentRequests in PENDING_VERIFICATION and credit
+//    nothing until an admin verifies receipt of real funds;
+//  - withdrawals are PaymentRequests in PENDING_PROCESSING and deduct
+//    nothing until an admin processes them (atomic conditional debit);
+//  - the loan fee is calculated/displayed only, feeCollectionStatus
+//    stays NOT_COLLECTED, and collection is not authorised;
+//  - the P100 joining reward is paid only when PromoConfig is both
+//    enabled and flagged funded (both default false).
+// verificationStatus defaults to UNVERIFIED and nothing in this codebase
+// may mark a person or account verified without a real verification
+// process. Licensing status is not verified; see README legal disclosure.
 
 generator client {
   provider = "prisma-client-js"
@@ -21,7 +29,7 @@ enum UserStatus {
 enum VerificationStatus {
   UNVERIFIED
   PENDING
-  VERIFIED // reserved for a future licensed KYC process; never set by sandbox code
+  VERIFIED // reserved for a real verification process; never set by default flows
 }
 
 enum LoanApplicationStatus {
@@ -34,29 +42,46 @@ enum LoanApplicationStatus {
 enum LoanStatus {
   ACTIVE
   PAID
-  DEFAULTED_SIMULATED
+  DEFAULTED
 }
 
 enum TransactionType {
-  WELCOME_BONUS
-  DEMO_DEPOSIT
-  DEMO_WITHDRAWAL
-  LOAN_FEE_SIMULATED
-  SANDBOX_CREDIT
-  SIMULATED_TOPUP
-  TRANSFER_OUT_SIMULATED
-  TRANSFER_IN_SIMULATED
-  ORANGE_MONEY_SEND_SIMULATED
-  LOAN_DISBURSEMENT_SIMULATED
-  LOAN_REPAYMENT_SIMULATED
-  SAVINGS_DEPOSIT_SIMULATED
-  SAVINGS_WITHDRAWAL_SIMULATED
-  GOAL_CONTRIBUTION_SIMULATED
+  JOINING_REWARD
+  DEPOSIT
+  WITHDRAWAL
+  TRANSFER_OUT
+  TRANSFER_IN
+  ORANGE_MONEY_SEND
+  LOAN_DISBURSEMENT
+  LOAN_REPAYMENT
+  SAVINGS_DEPOSIT
+  SAVINGS_WITHDRAWAL
+  GOAL_CONTRIBUTION
 }
 
+// Ledger entries are written only for movements that actually happened
+// (COMPLETED / VERIFIED). Pending money movement lives in PaymentRequest.
 enum TransactionStatus {
-  SIMULATED_SUCCESS
-  SIMULATED_FAILED
+  PENDING_VERIFICATION
+  PENDING_PROCESSING
+  VERIFIED
+  COMPLETED
+  REJECTED
+  FAILED
+  NOT_COLLECTED
+}
+
+enum PaymentRequestKind {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+enum PaymentRequestStatus {
+  PENDING_VERIFICATION // deposit: awaiting admin verification, not credited
+  PENDING_PROCESSING // withdrawal: awaiting admin processing, not deducted
+  VERIFIED // deposit verified and credited
+  COMPLETED // withdrawal processed and deducted
+  REJECTED // rejected by admin; no credit / no deduction
 }
 
 enum AdminRole {
@@ -75,12 +100,14 @@ enum SupportStatus {
 model User {
   id           String     @id @default(cuid())
   phone        String     @unique // normalised +2677XXXXXXX
-  email        String?    @unique
+  email        String     @unique
   fullName     String
+  passwordHash String? // scrypt hash; nullable only for pre-existing rows
   pinHash      String // scrypt hash, never the PIN itself
+  verificationStatus VerificationStatus @default(UNVERIFIED)
   status       UserStatus @default(ACTIVE)
   referralCode String     @unique
-  orangeMoneyNumber String? // registered demo destination, UNVERIFIED, +267…
+  orangeMoneyNumber String? // user's registered payout number, UNVERIFIED, +267…
   orangeMoneyHolder String?
   referredById String?
   referredBy   User?      @relation("Referrals", fields: [referredById], references: [id])
@@ -90,12 +117,14 @@ model User {
 
   profile          Profile?
   sessions         Session[]
+  recoveryTokens   RecoveryToken[]
   financialAccounts FinancialAccount[]
   beneficiaries    Beneficiary[]
   loanApplications LoanApplication[]
   loans            Loan[]
   wallet           Wallet?
   transactions     Transaction[]
+  paymentRequests  PaymentRequest[]
   notifications    Notification[]
   supportConversations SupportConversation[]
   referralsMade    Referral[] @relation("Referrer")
@@ -116,8 +145,8 @@ model Profile {
   city               String?
   employmentStatus   String?
   monthlyIncomeBwp   Decimal?           @db.Decimal(14, 2)
-  // Sandbox only: do not collect real Omang numbers in production without
-  // encryption at rest, a lawful basis, and Data Protection Act compliance.
+  // Do not collect real Omang numbers without encryption at rest, a
+  // lawful basis, and Data Protection Act compliance.
   idNumber           String?
   verificationStatus VerificationStatus @default(UNVERIFIED)
   createdAt          DateTime           @default(now())
@@ -134,6 +163,21 @@ model Session {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+// Account recovery: only the token hash is stored. The raw token is
+// delivered only through a configured email/SMS channel; when no channel
+// is configured nothing is sent and the API says so honestly.
+model RecoveryToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // sha256 of the raw recovery token
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
 }
 
 model FinancialAccount {
@@ -170,14 +214,20 @@ model LoanApplication {
   user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   amountBwp       Decimal               @db.Decimal(14, 2)
   feePercent      Decimal               @db.Decimal(6, 2) // snapshot of admin config at apply time
-  demoFeePaidAt   DateTime? // simulated fee deducted from DEMO wallet only
-  demoFeeReference String?
-  feeBwp          Decimal               @db.Decimal(14, 2) // simulated; added to repayable, never collected upfront
+  feeBwp          Decimal               @db.Decimal(14, 2) // calculated/displayed only
+  // Fee collection is disabled and not authorised: this stays
+  // NOT_COLLECTED and no endpoint deducts the fee.
+  feeCollectionStatus String            @default("NOT_COLLECTED")
   totalRepayableBwp Decimal             @db.Decimal(14, 2)
   termMonths      Int
   monthlyRepaymentBwp Decimal           @db.Decimal(14, 2)
   purpose         String
   status          LoanApplicationStatus @default(PENDING_REVIEW)
+  // Approval is a decision only. Funds move only when an admin confirms
+  // actual disbursement with an external payment reference.
+  disbursementStatus String             @default("NOT_DISBURSED") // NOT_DISBURSED | PENDING_DISBURSEMENT | DISBURSED
+  disbursementReference String?
+  disbursedAt     DateTime?
   reviewNote      String?
   reviewedByAdminId String?
   reviewedAt      DateTime?
@@ -201,7 +251,7 @@ model Loan {
   outstandingBwp  Decimal         @db.Decimal(14, 2)
   termMonths      Int
   status          LoanStatus      @default(ACTIVE)
-  disbursedAt     DateTime        @default(now()) // simulated disbursement to sandbox wallet
+  disbursedAt     DateTime        @default(now()) // set only on confirmed disbursement
   dueAt           DateTime
   repayments      Repayment[]
   createdAt       DateTime        @default(now())
@@ -214,7 +264,7 @@ model Repayment {
   id        String   @id @default(cuid())
   loanId    String
   loan      Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
-  amountBwp Decimal  @db.Decimal(14, 2) // simulated
+  amountBwp Decimal  @db.Decimal(14, 2)
   createdAt DateTime @default(now())
 
   @@index([loanId])
@@ -224,19 +274,23 @@ model Wallet {
   id           String   @id @default(cuid())
   userId       String   @unique
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  balanceBwp   Decimal  @default(0) @db.Decimal(14, 2) // DEMO balance only, no cash value
-  welcomeBonusGrantedAt DateTime? // set once; guards duplicate welcome bonus
+  balanceBwp   Decimal  @default(0) @db.Decimal(14, 2) // verified ledger balance only
+  joiningRewardGrantedAt DateTime? // set once; guards duplicate joining reward
   currency     String   @default("BWP")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
 
+// Immutable ledger. Entries are created only when money actually moves
+// in the wallet (verified deposit, processed withdrawal, internal
+// transfer, confirmed disbursement, repayment, savings move, funded
+// joining reward). Pending requests never appear here as successes.
 model Transaction {
   id               String            @id @default(cuid())
   userId           String
   user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
   type             TransactionType
-  status           TransactionStatus @default(SIMULATED_SUCCESS)
+  status           TransactionStatus @default(COMPLETED)
   amountBwp        Decimal           @db.Decimal(14, 2) // signed: + in, - out
   balanceAfterBwp  Decimal?          @db.Decimal(14, 2)
   counterpartyPhone String?
@@ -244,10 +298,58 @@ model Transaction {
   reference        String            @unique
   idempotencyKey   String?           @unique // duplicate submissions return original
   narration        String?
-  simulated        Boolean           @default(true)
   createdAt        DateTime          @default(now())
 
   @@index([userId, createdAt])
+}
+
+// Deposit / withdrawal requests awaiting admin action. Creating one
+// moves no money. Admin verify/process performs the single atomic
+// wallet credit/debit together with the status transition, so retries
+// and double-clicks cannot credit or deduct twice. Rejection moves
+// no money.
+model PaymentRequest {
+  id               String               @id @default(cuid())
+  userId           String
+  user             User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind             PaymentRequestKind
+  status           PaymentRequestStatus
+  amountBwp        Decimal              @db.Decimal(14, 2)
+  reference        String               @unique
+  idempotencyKey   String?              @unique
+  // Deposit: number the user was instructed to pay (snapshot), whether
+  // it was the flagged test destination, and the user's claimed
+  // external (Orange Money) transaction reference for admin checking.
+  destinationNumber String?
+  destinationIsTest Boolean             @default(false)
+  senderPhone      String?
+  externalReference String?
+  // Withdrawal: registered payout destination snapshot.
+  payoutNumber     String?
+  payoutHolder     String?
+  note             String?
+  reviewedByAdminId String?
+  reviewedAt       DateTime?
+  rejectionReason  String?
+  transactionId    String? // ledger entry created on verify/process
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@index([userId, kind, status])
+  @@index([kind, status, createdAt])
+}
+
+// Joining-reward promotion. The reward is credited only when BOTH
+// enabled and funded are true; both default false, so registration
+// credits nothing until an admin deliberately turns a funded promo on.
+model PromoConfig {
+  id          String   @id @default("joining-reward")
+  enabled     Boolean  @default(false)
+  funded      Boolean  @default(false)
+  amountBwp   Decimal  @default(100) @db.Decimal(14, 2)
+  updatedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
 
 model Notification {
@@ -294,7 +396,7 @@ model Referral {
   referrer       User     @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
   referredUserId String   @unique
   referredUser   User     @relation("Referred", fields: [referredUserId], references: [id], onDelete: Cascade)
-  status         String   @default("PENDING") // PENDING | REWARDED (sandbox points only)
+  status         String   @default("PENDING") // PENDING | REWARDED (points only, not cash)
   createdAt      DateTime @default(now())
 
   @@index([referrerId])
@@ -304,7 +406,7 @@ model Reward {
   id        String   @id @default(cuid())
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind      String // e.g. REFERRAL_POINTS (not cash, not convertible in sandbox)
+  kind      String // e.g. REFERRAL_POINTS (not cash, not convertible to money)
   points    Int
   note      String?
   createdAt DateTime @default(now())
@@ -316,8 +418,8 @@ model SavingsAccount {
   id         String   @id @default(cuid())
   userId     String
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  label      String   @default("Sandbox savings")
-  balanceBwp Decimal  @default(0) @db.Decimal(14, 2) // simulated
+  label      String   @default("Savings")
+  balanceBwp Decimal  @default(0) @db.Decimal(14, 2)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -330,7 +432,7 @@ model SavingsGoal {
   user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   title        String
   targetBwp    Decimal   @db.Decimal(14, 2)
-  savedBwp     Decimal   @default(0) @db.Decimal(14, 2) // simulated
+  savedBwp     Decimal   @default(0) @db.Decimal(14, 2)
   targetDate   DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -364,7 +466,7 @@ model AuditLog {
 }
 
 model AppConfig {
-  key       String   @id // e.g. loan_fee_percent (default 20, simulation only)
+  key       String   @id // e.g. loan_fee_percent, min_withdrawal_bwp, orange_money_receiving_number
   value     String
   updatedBy String?
   createdAt DateTime @default(now())

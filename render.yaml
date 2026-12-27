@@ -1,15 +1,23 @@
-# Pula Finance Botswana — SANDBOX deployment blueprint (Render).
-# Simulated money only. No real lending or payments.
-# After creating the Blueprint, set CORS_ORIGIN (exact GitHub Pages origin),
+# Zaka — "Your Money. Your Opportunities." — Render Blueprint.
+# Manual-verification money movement: deposits credit only after admin
+# verification, withdrawals deduct only when an admin processes them,
+# and loan-fee collection is disabled. Licensing is not verified; see
+# the legal disclosure in README.md before operating with real funds.
+#
+# After creating the Blueprint, set CORS_ORIGIN (exact frontend origin),
 # ADMIN_EMAIL and ADMIN_PASSWORD_HASH in the service's Environment tab.
+# Do NOT add Orange Money merchant credentials unless a signed merchant
+# agreement exists; deposits use the admin-configured receiving number
+# (default 00000000, a flagged test destination) until then.
 services:
   - type: web
-    name: pula-finance-backend
+    name: zaka-backend
     runtime: node
     rootDir: backend
     buildCommand: npm install && npx prisma generate
     # migrate deploy applies committed migrations; create the first one
     # locally with `npx prisma migrate dev --name init` and commit it.
+    # Never run `prisma migrate dev` or `prisma db push` in production.
     startCommand: npx prisma migrate deploy && npm start
     healthCheckPath: /health
     envVars:
@@ -17,7 +25,7 @@ services:
         value: production
       - key: DATABASE_URL
         fromDatabase:
-          name: pula-finance-db
+          name: zaka-db
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
@@ -27,8 +35,11 @@ services:
         sync: false
       - key: ADMIN_PASSWORD_HASH
         sync: false # scrypt hash only, never a plain-text password
-
+      - key: ORANGE_MONEY_MERCHANT_ID
+        sync: false # leave empty until a signed merchant agreement exists
+      - key: ORANGE_MONEY_API_KEY
+        sync: false # server-side only; never in the frontend or GitHub
 databases:
-  - name: pula-finance-db
-    databaseName: pula_finance_sandbox
-    user: pula_finance
+  - name: zaka-db
+    databaseName: zaka
+    user: zaka

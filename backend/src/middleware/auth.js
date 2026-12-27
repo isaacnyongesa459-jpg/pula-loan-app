@@ -26,7 +26,7 @@ async function requireAuth(req, res, next) {
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
   if (!user) return res.status(401).json({ error: 'UNAUTHORIZED', message: 'Account not found.' });
   if (user.status === 'SUSPENDED') {
-    return res.status(403).json({ error: 'ACCOUNT_SUSPENDED', message: 'This sandbox account is suspended.' });
+    return res.status(403).json({ error: 'ACCOUNT_SUSPENDED', message: 'This Zaka account is suspended. Contact support.' });
   }
   req.user = user;
   req.session = session;

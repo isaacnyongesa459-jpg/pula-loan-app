@@ -7,7 +7,7 @@
     "helmet": "^8.0.0",
     "zod": "^3.23.0"
   },
-  "description": "Pula Finance Botswana SANDBOX backend \u2014 simulated money only, no real lending or payments.",
+  "description": "Zaka backend \u2014 Your Money. Your Opportunities. Manual-verification deposits/withdrawals; loan-fee collection disabled; licensing not verified.",
   "devDependencies": {
     "prisma": "^6.0.0"
   },
@@ -15,7 +15,7 @@
     "node": ">=20"
   },
   "main": "src/server.js",
-  "name": "pula-finance-botswana-backend",
+  "name": "zaka-backend",
   "private": true,
   "scripts": {
     "check": "node --check src/server.js && node --check src/routes.js && node --check src/lib.js && node --check src/db.js && node --check src/middleware/auth.js && node --check src/services/paymentService.js",

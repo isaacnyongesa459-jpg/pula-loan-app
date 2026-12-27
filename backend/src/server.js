@@ -1,7 +1,10 @@
 'use strict';
 /**
- * Pula Finance Botswana backend — SANDBOX / TEST MODE ONLY.
- * Simulated money only. No real lending, Orange Money, or banking.
+ * Zaka backend — "Your Money. Your Opportunities."
+ * Manual-verification money movement: deposits credit only after admin
+ * verification, withdrawals deduct only when an admin processes them,
+ * and loan-fee collection is disabled. Licensing is not verified; see
+ * the legal disclosure in the README.
  *
  * Boots and answers /health even when DATABASE_URL is missing (data
  * endpoints then return an honest 503) and even before `npm install`
@@ -9,15 +12,18 @@
  */
 const http = require('node:http');
 const { databaseStatus } = require('./db');
+const { ZAKA } = require('./lib');
+const { PaymentService } = require('./services/paymentService');
 
 const PORT = Number(process.env.PORT || 4000);
+const payments = new PaymentService();
 
 function healthBody() {
   return {
-    status: 'ok', service: 'pula-finance-botswana-backend',
-    mode: 'sandbox', simulatedMoney: true, realLending: false, realPayments: false,
-    currency: 'BWP', database: databaseStatus(),
-    message: 'Sandbox/test mode. No real money moves.',
+    status: 'ok', service: 'zaka-backend', brand: ZAKA.brand, tagline: ZAKA.tagline,
+    currency: ZAKA.currency, database: databaseStatus(), payments: payments.describe(),
+    feeCollectionEnabled: false, licensingStatus: ZAKA.licensingStatus,
+    message: 'Deposits credit only after admin verification; withdrawals deduct only when an admin processes them.',
   };
 }
 
@@ -28,10 +34,10 @@ function startFallback(reason) {
       res.writeHead(200); return res.end(JSON.stringify({ ...healthBody(), degraded: reason }));
     }
     res.writeHead(503);
-    return res.end(JSON.stringify({ error: 'SERVER_NOT_FULLY_INSTALLED', mode: 'sandbox',
+    return res.end(JSON.stringify({ error: 'SERVER_NOT_FULLY_INSTALLED',
       message: 'Run npm install in backend/ (and set DATABASE_URL) to enable the API. /health still responds.' }));
   });
-  server.listen(PORT, () => console.log(`[sandbox] fallback health server on :${PORT} (${reason})`));
+  server.listen(PORT, () => console.log(`[zaka] fallback health server on :${PORT} (${reason})`));
   return server;
 }
 
@@ -53,8 +59,8 @@ function start() {
   const origins = (process.env.CORS_ORIGIN || '')
     .split(',').map((s) => s.trim()).filter(Boolean);
   app.use(cors({
-    // Sandbox default allows any origin for the static frontend demo.
-    // Set CORS_ORIGIN to the exact frontend origin(s) before any real use.
+    // Set CORS_ORIGIN to the exact frontend origin(s). Unset allows any
+    // origin, which is suitable only for local development.
     origin: origins.length ? origins : true,
   }));
   app.use(express.json({ limit: '100kb' }));
@@ -64,19 +70,26 @@ function start() {
   app.get('/health', (req, res) => res.json(healthBody()));
   app.use('/api', createRouter());
 
-  app.use((req, res) => res.status(404).json({ error: 'NOT_FOUND', mode: 'sandbox' }));
+  app.use((req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {
-    if (err && err.status) return res.status(err.status).json({ error: err.message, simulated: true });
+    if (err && err.status) {
+      return res.status(err.status).json({
+        error: err.error || err.message,
+        message: err.error === 'INSUFFICIENT_BALANCE'
+          ? 'Insufficient wallet balance. Nothing was deducted.'
+          : err.message,
+      });
+    }
     if (err && err.code === 'P2002') return res.status(409).json({ error: 'CONFLICT', message: 'That record already exists.' });
-    console.error('[sandbox] unhandled error:', err && err.message);
-    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Something went wrong in the sandbox API.' });
+    console.error('[zaka] unhandled error:', err && err.message);
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Something went wrong in the Zaka API.' });
   });
 
   return app.listen(PORT, () => {
-    console.log(`[sandbox] Pula Finance backend on :${PORT} (database: ${databaseStatus()})`);
+    console.log(`[zaka] Zaka backend on :${PORT} (database: ${databaseStatus()})`);
     if (databaseStatus() !== 'configured') {
-      console.log('[sandbox] DATABASE_URL not configured: /health works, /api data endpoints return 503.');
+      console.log('[zaka] DATABASE_URL not configured: /health and /api/config respond, data endpoints return 503.');
     }
   });
 }

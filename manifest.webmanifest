@@ -1,1 +1,15 @@
-{"name": "Pula Finance Botswana \u2014 TEST MODE Sandbox", "short_name": "Pula Sandbox", "description": "TEST MODE sandbox PWA. Simulated money only; no real lending or banking.", "start_url": "./index.html", "scope": "./", "display": "standalone", "background_color": "#15191F", "theme_color": "#15191F", "icons": [{"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"}, {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}
+{
+  "name": "Zaka — Your Money. Your Opportunities.",
+  "short_name": "Zaka",
+  "description": "Zaka: loans, wallet, transfers and savings goals in Botswana. Your Money. Your Opportunities.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F6F8FB",
+  "theme_color": "#0A1F44",
+  "icons": [
+    {"src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

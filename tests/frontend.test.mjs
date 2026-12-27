@@ -6,116 +6,199 @@ import { createRequire } from 'node:module';
 const root = path.resolve(import.meta.dirname, '..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const L = createRequire(import.meta.url)('../assets/js/logic.js');
+const FRONTEND = ['index.html', 'admin.html', 'offline.html', 'manifest.webmanifest',
+  'service-worker.js', 'icons/icon.svg', 'assets/css/app.css',
+  'assets/js/app.js', 'assets/js/admin.js', 'assets/js/logic.js'];
 
 test('required frontend files exist', () => {
-  for (const f of ['index.html','admin.html','offline.html','manifest.webmanifest','service-worker.js',
-    'assets/css/app.css','assets/js/app.js','assets/js/admin.js','assets/js/logic.js',
-    'icons/icon-192.png','icons/icon-512.png','icons/icon.svg'])
-    assert.ok(fs.existsSync(path.join(root,f)), f);
+  for (const f of [...FRONTEND, 'icons/icon-192.png', 'icons/icon-512.png'])
+    assert.ok(fs.existsSync(path.join(root, f)), f);
 });
-test('TEST MODE labelling everywhere, no real-money claims', () => {
-  for (const f of ['index.html','admin.html','offline.html','assets/js/app.js','assets/js/admin.js']) {
-    assert.match(read(f), /TEST MODE|SANDBOX/i, f);
+
+test('Zaka branding everywhere, no old brand', () => {
+  for (const f of FRONTEND) {
+    assert.doesNotMatch(read(f), /Pula Finance/, f);
+    assert.doesNotMatch(read(f), /PulaLogic/, f);
   }
-  assert.match(read('index.html'), /Simulated money only/);
-  assert.match(read('index.html'), /No upfront fee is collected/);
-  assert.match(read('assets/js/app.js'), /No guaranteed returns/);
-});
-test('relative paths for GitHub Pages + design tokens', () => {
-  assert.doesNotMatch(read('index.html'), /(?:src|href)="\//);
-  const css = read('assets/css/app.css');
-  for (const c of ['#15191F','#1D232B','#222B35','#087EA4','#55C7E8','#AAB5C0','#35414D']) assert.ok(css.includes(c), c);
-  assert.match(css, /position:fixed/); // bottom nav
+  assert.match(read('index.html'), /Zaka — Your Money\. Your Opportunities\./);
+  assert.match(read('assets/js/app.js'), /Your Money\. Your Opportunities\./);
+  assert.match(read('assets/js/logic.js'), /root\.ZakaLogic/);
+  assert.match(read('icons/icon.svg'), />Z</);
   const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
+  assert.match(read('service-worker.js'), /zaka-v1/);
 });
-test('fee breakdown 20% default and configurable', () => {
-  assert.deepEqual(L.feeBreakdown(1000), {amount:1000,feePercent:20,fee:200,net:800,totalRepayable:1000});
-  assert.equal(L.feeBreakdown(500,10).fee, 50);
-  assert.equal(L.feeBreakdown(0).fee, 0);
+
+test('no demo/simulation branding (legacy storage key is the only exception)', () => {
+  for (const f of FRONTEND) {
+    // The one-time migration must name the old localStorage key to read it.
+    const src = read(f).split('pula_sandbox_v1').join('');
+    assert.doesNotMatch(src, /demo|simulat|sandbox|test mode/i, f);
+  }
+  // Truthful exceptions that must stay: test destination + licensing disclosure.
+  assert.match(read('assets/js/app.js'), /test destination/i);
+  assert.match(read('assets/js/app.js'), /Do not send real money to this test number/);
+  assert.match(read('assets/js/app.js'), /licensing status[^\n]*not been verified/i);
 });
-test('masking, references, PIN helpers, phone', () => {
+
+test('storage migration pula key -> zaka_v1, references ZK', () => {
+  for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
+    assert.match(read(f), /'zaka_v1'/, f);
+    assert.match(read(f), /pula_sandbox_v1/, f); // read once for continuity
+    assert.match(read(f), /removeItem\(LEGACY_KEY\)/, f);
+  }
+  assert.match(L.reference('ZK', 'abc123'), /^ZK-ABC123$/);
+  assert.match(L.reference(undefined, 'abc123'), /^ZK-ABC123$/);
+  assert.doesNotMatch(read('assets/js/app.js'), /reference\('PF'/);
+});
+
+test('design: navy primary, emerald accent, light bg, fixed bottom nav', () => {
+  const css = read('assets/css/app.css');
+  for (const c of ['#0A1F44', '#071633', '#0E9F6E', '#F6F8FB', '#FFFFFF'])
+    assert.ok(css.includes(c), c);
+  assert.match(css, /\.bottom-nav\{position:fixed/);
+  assert.match(css, /linear-gradient/);
+  assert.doesNotMatch(read('index.html'), /(?:src|href)="\//); // relative for GitHub Pages
+});
+
+test('homepage: hero, CTAs, how it works, services, security, FAQ, footer', () => {
+  const app = read('assets/js/app.js');
+  for (const s of ['Financial Opportunities Made Simple.', 'Apply for a Loan',
+    'Create an Account', 'How Zaka Works', 'Services', 'Security & privacy',
+    'Frequently asked questions', 'Your Money. Your Opportunities.'])
+    assert.ok(app.includes(s), s);
+  // No invented stats/testimonials
+  assert.doesNotMatch(app, /testimonial|trusted by|[\d,]+\+ (users|customers|members)/i);
+});
+
+test('legal pages present with placeholders and no licensed/insured claims', () => {
+  const app = read('assets/js/app.js');
+  for (const s of ['Terms and Conditions', 'Privacy Policy', 'Loan Agreement',
+    'Fees and Charges', 'Withdrawal Policy', 'Deposit Policy',
+    'Customer Support Policy', '[TO BE COMPLETED'])
+    assert.ok(app.includes(s), s);
+  assert.doesNotMatch(app, /fully licensed|licensed (bank|lender)|insured deposits|FSCS|FDIC/i);
+});
+
+test('config defaults: promo off, P100 amount, P200 min, 20% fee, test destination', () => {
+  assert.deepEqual({ ...L.DEFAULT_CONFIG }, {
+    feePercent: 20, promoEnabled: false, promoAmount: 100,
+    withdrawalMin: 200, orangeReceivingNumber: '00000000', rewardAmount: 50,
+  });
+  assert.ok(L.isTestDestination('00000000'));
+  assert.ok(!L.isTestDestination('71234567'));
+  assert.deepEqual(L.feeBreakdown(1000), { amount: 1000, feePercent: 20, fee: 200, net: 800, totalRepayable: 1000 });
+  assert.equal(L.feeBreakdown(500, 10).fee, 50);
+});
+
+test('new account journey: P0, no reward unless promo enabled', () => {
+  const w = L.createWallet();
+  assert.equal(w.balance, 0);
+  const off = L.grantJoiningReward(w, 100, false);
+  assert.equal(off.granted, false);
+  assert.equal(w.balance, 0);
+  assert.equal(w.transactions.length, 0);
+  const on = L.grantJoiningReward(w, 100, true);
+  assert.equal(on.granted, true);
+  assert.equal(w.balance, 100);
+  assert.equal(L.grantJoiningReward(w, 100, true).duplicate, true); // once only
+  assert.equal(w.balance, 100);
+});
+
+test('deposit never credits until admin verifies; verify credits once', () => {
+  const w = L.createWallet();
+  const dep = L.requestDeposit(w, 500, 'dep-1');
+  assert.equal(dep.ok, true);
+  assert.equal(dep.transaction.status, 'Pending Verification');
+  assert.equal(w.balance, 0); // NOT credited on submission
+  assert.equal(L.requestDeposit(w, 500, 'dep-1').duplicate, true);
+  const v = L.verifyTransaction(w, dep.transaction.id);
+  assert.equal(v.ok, true);
+  assert.equal(w.balance, 500);
+  assert.equal(L.verifyTransaction(w, dep.transaction.id).ok, false); // no double credit
+  assert.equal(w.balance, 500);
+  // Rejected deposit never credits
+  const dep2 = L.requestDeposit(w, 300, 'dep-2');
+  assert.equal(L.rejectTransaction(w, dep2.transaction.id).ok, true);
+  assert.equal(w.balance, 500);
+});
+
+test('withdrawal: min P200, pending, no deduction until processed', () => {
+  const w = L.createWallet();
+  L.requestDeposit(w, 600, 'd1');
+  L.verifyTransaction(w, w.transactions[0].id);
+  assert.equal(w.balance, 600);
+  assert.equal(L.requestWithdrawal(w, 199, 'w0').ok, false); // below P200 minimum
+  assert.equal(L.requestWithdrawal(w, 601, 'w0b').ok, false); // exceeds balance
+  const wd = L.requestWithdrawal(w, 200, 'w1');
+  assert.equal(wd.ok, true);
+  assert.equal(wd.transaction.status, 'Pending Processing');
+  assert.equal(w.balance, 600); // NOT deducted at request time
+  const p = L.processWithdrawal(w, wd.transaction.id);
+  assert.equal(p.ok, true);
+  assert.equal(w.balance, 400); // deducted only on processing
+  assert.equal(L.processWithdrawal(w, wd.transaction.id).ok, false); // once only
+  // Processing fails honestly if balance no longer covers it
+  const wd2 = L.requestWithdrawal(w, 400, 'w2');
+  const spend = L.requestPayment(w, 'Transfer', 'Transfers', -400, 't1');
+  L.verifyTransaction(w, spend.transaction.id);
+  assert.equal(w.balance, 0);
+  assert.equal(L.processWithdrawal(w, wd2.transaction.id).ok, false);
+  assert.equal(w.balance, 0);
+});
+
+test('transfers/bills/airtime/savings/rewards stay pending, no fake success', () => {
+  const w = L.createWallet();
+  L.grantJoiningReward(w, 1000, true);
+  for (const [type, cat] of [['Transfer', 'Transfers'], ['Bill payment', 'Bills'],
+                             ['Buy Airtime', 'Airtime'], ['Savings deposit', 'Savings']]) {
+    const r = L.requestPayment(w, type, cat, -100, type);
+    assert.equal(r.transaction.status, 'Pending Verification', type);
+    assert.equal(w.balance, 1000, type); // unchanged
+  }
+  assert.equal(L.requestPayment(w, 'Transfer', 'Transfers', -99999, 'big').ok, false);
+  assert.equal(L.paymentOutcome(100, 1000), 'pending'); // never instant success
+  assert.equal(L.paymentOutcome(100, 50), 'failed');
+  const b = L.walletBreakdown(w.transactions);
+  assert.equal(b.pendingVerification, 400);
+  assert.equal(b.transfers, 0); // pending not counted as moved money
+});
+
+test('loan statuses, masking, PIN, phone, money format', () => {
+  assert.deepEqual(L.LOAN_STATUSES, ['Submitted', 'Under Review', 'Approved', 'Rejected']);
   assert.equal(L.mask('123456789'), '••••••789');
-  assert.match(L.reference('PF','abc123'), /^PF-ABC123$/);
   assert.ok(L.isValidPin('1234') && !L.isValidPin('123'));
-  assert.deepEqual(L.parsePinHash(L.pinHashFormat('deadbeef','salt1')), {algo:'sha256',salt:'salt1',hash:'deadbeef'});
+  assert.deepEqual(L.parsePinHash(L.pinHashFormat('deadbeef', 'salt1')),
+    { algo: 'sha256', salt: 'salt1', hash: 'deadbeef' });
   assert.ok(L.isBotswanaPhone('+26771234567') && !L.isBotswanaPhone('+267123'));
   assert.equal(L.normalisePhone('71234567'), '+26771234567');
-});
-test('transfer outcome rules', () => {
-  assert.equal(L.transferOutcome(100, 50), 'failed');
-  assert.equal(L.transferOutcome(6000, 10000), 'pending');
-  assert.equal(L.transferOutcome(100, 1000), 'success');
-  assert.equal(L.transferOutcome(0, 1000), 'failed');
-});
-test('savings projection + BWP format', () => {
-  const r = L.savingsProjection(1000, 0, 12, 0);
-  assert.equal(r.projected, 1000);
-  assert.match(L.formatBWP(1234.5), /BWP 1,234\.50/);
-});
-test('key features present in app/admin source', () => {
-  const app = read('assets/js/app.js'), admin = read('assets/js/admin.js');
-  for (const s of ['Get Started','Forgot PIN','Orange Money','Bill Payments','Buy Airtime','Wallet Details',
-    'Apply for Loan','Financial overview','No transactions found','Request Statement','Close and Lock','not available',
-    'Unverified','No guaranteed returns','Load demo data']) assert.ok(app.toLowerCase().includes(s.toLowerCase()), s);
-  for (const s of ['Enter sandbox admin','Loan review','Support inbox','Broadcast','Suspend'])
-    assert.ok(admin.includes(s), s);
+  assert.equal(L.formatBWP(0), 'P0.00');
+  assert.equal(L.formatBWP(1234.5), 'P1,234.50');
+  assert.equal(L.savingsProjection(1000, 0, 12, 0).projected, 1000);
+  assert.deepEqual(L.TX_CATEGORIES, ['Joining Reward', 'Deposits', 'Withdrawals',
+    'Loan Fees', 'Transfers', 'Bills', 'Airtime', 'Savings', 'Rewards', 'Loans']);
 });
 
-test('loan multi-step + demo payment safety', () => {
+test('app safeguards copy: pending states, fee not collected, unverified', () => {
   const app = read('assets/js/app.js');
-  for (const s of ['Step ${loanStep} of 7','Personal information','Omang information','Employment & income',
-    'Review application','Submit application','DEMO PAYMENT — NO REAL MONEY REQUIRED','00000000',
-    'Test recipient only. This number is not an active Orange Money account. Do not send actual money.',
-    'Confirm Demo Payment','Demo Payment Completed','Approved (simulated)','Rejected (simulated)',
-    'does not guarantee']) assert.ok(app.includes(s), s);
-  // the only recipient number on the demo payment screen is the fictional placeholder
-  assert.ok(!/recipient[^<]{0,40}\+?267\d{8}/i.test(app));
-  assert.match(read('service-worker.js'), /pula-sandbox-v3/);
-});
-
-test('demo wallet journey: bonus -> deposit -> loan fee -> withdrawal', () => {
-  const w = L.createDemoWallet();
-  const bonus = L.grantWelcomeBonus(w, 100);
-  assert.equal(bonus.balance, 100);
-  assert.equal(bonus.transaction.category, 'Welcome Bonus');
-  assert.equal(L.grantWelcomeBonus(w, 100).duplicate, true); // once only
-  assert.equal(w.balance, 100);
-  const dep = L.demoDeposit(w, 500, 'dep-1');
-  assert.equal(dep.balance, 600);
-  assert.equal(L.demoDeposit(w, 500, 'dep-1').duplicate, true); // idempotent
-  assert.equal(w.balance, 600);
-  const fee = L.feeBreakdown(1000, 20).fee; // P200
-  assert.equal(fee, 200);
-  const paid = L.payLoanFeeFromWallet(w, fee, 'fee-1');
-  assert.equal(paid.balance, 400);
-  assert.equal(paid.transaction.category, 'Loan Fee Simulations');
-  assert.equal(L.payLoanFeeFromWallet(w, 9999, 'fee-2').ok, false); // insufficient
-  assert.equal(w.balance, 400); // no negative / no partial debit
-  assert.equal(L.demoWithdraw(w, 199, 'wd-0').ok, false); // below P200 minimum
-  assert.equal(L.demoWithdraw(w, 401, 'wd-0b').ok, false); // exceeds balance
-  const wd = L.demoWithdraw(w, 200, 'wd-1');
-  assert.equal(wd.balance, 200);
-  assert.equal(wd.transaction.status, 'Demo Withdrawal Completed');
-  assert.equal(L.demoWithdraw(w, 200, 'wd-1').duplicate, true);
-  assert.equal(w.balance, 200);
-  const b = L.walletBreakdown(w.transactions);
-  assert.deepEqual([b.welcomeBonus, b.deposits, b.loanFees, b.withdrawals], [100, 500, 200, 200]);
-  assert.deepEqual(L.TX_CATEGORIES, ['Welcome Bonus','Demo Deposits','Demo Withdrawals',
-    'Loan Fee Simulations','Loan Disbursement Simulations','Transfers','Rewards']);
-});
-
-test('demo wallet UI safety copy', () => {
-  const app = read('assets/js/app.js'), admin = read('assets/js/admin.js');
-  for (const s of ['P100.00 Welcome Bonus','DEMO BWP','Confirm Demo Deposit','00000000',
-    'DEMO MODE: This is a fictional payment destination. Do not send real money. No actual Orange Money transaction will occur.',
-    'Minimum withdrawal amount','Demo Withdrawal Completed','Not redeemable for cash',
-    'No money will be sent to the registered phone number','Insufficient DEMO BWP balance',
-    'Pay from demo wallet','Registered Orange Money','Enter sandbox PIN to confirm',
-    'Welcome Bonus','Demo Deposits','Demo Withdrawals','Loan Fee Simulations'])
+  for (const s of ['Pending Verification', 'Pending Processing',
+    'fee is not collected', 'Fee collection is disabled pending authorisation',
+    'Identity Unverified', 'no SMS code is sent', 'P0.00',
+    'not credited', 'not deducted', 'No guaranteed returns',
+    '00000000', 'test destination'])
+    assert.ok(app.toLowerCase().includes(s.toLowerCase()), s);
+  // registration fields
+  for (const s of ['Full name', 'Email', 'Password', 'Orange Money number',
+    'Orange Money account holder name', '4-digit PIN'])
     assert.ok(app.includes(s), s);
-  for (const s of ['Welcome bonuses (DEMO)','Demo deposits','Demo withdrawals',
-    'Welcome bonus (DEMO BWP','Minimum demo withdrawal','Demo wallet activity'])
-    assert.ok(admin.includes(s), s);
-  assert.match(read('service-worker.js'), /pula-sandbox-v3/);
+});
+
+test('admin: verify/process/config/support present', () => {
+  const admin = read('assets/js/admin.js');
+  for (const s of ['Users', 'Loan review', 'Approve', 'Reject',
+    'Payments to verify', 'Withdrawals to process', 'Process withdrawal',
+    'orangeReceivingNumber', 'promoEnabled', 'promoAmount', 'withdrawalMin',
+    'feePercent', 'Support inbox', 'test destination'])
+    assert.ok(admin.toLowerCase().includes(s.toLowerCase()), s);
 });
