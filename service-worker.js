@@ -1,5 +1,5 @@
-const CACHE = "pula-finance-v5";
-const VERSION = "5";
+const CACHE = "zaka-v6";
+const VERSION = "6";
 const ASSETS = ["./", "./index.html", "./admin.html", "./offline.html", "./manifest.webmanifest",
   `./assets/css/app.css?v=${VERSION}`, `./assets/js/logic.js?v=${VERSION}`,
   `./assets/js/app.js?v=${VERSION}`, `./assets/js/admin.js?v=${VERSION}`,

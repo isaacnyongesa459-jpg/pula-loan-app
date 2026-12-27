@@ -7,8 +7,8 @@ const {
 } = require('../src/services/paymentService');
 
 test('brand constants state the honest-money contract', () => {
-  assert.equal(lib.ZAKA.brand, 'Pula Finance');
-  assert.equal(lib.ZAKA.operator, 'Pula Finance (operated by Zaka Company Limited)');
+  assert.equal(lib.ZAKA.brand, 'Zaka');
+  assert.equal(lib.ZAKA.operator, 'Zaka (operated by Zaka Company Limited)');
   assert.equal(lib.ZAKA.jurisdiction, 'Republic of Botswana');
   assert.equal(lib.ZAKA.contactEmail, 'zakapulacompany2345@go.ke');
   assert.equal(lib.ZAKA.tagline, 'Your Money. Your Opportunities.');

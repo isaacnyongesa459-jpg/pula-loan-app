@@ -1,7 +1,7 @@
-# Pula Finance — Frontend integration notes
+# Zaka — Frontend integration notes
 
 **Your Money. Your Opportunities.** Static PWA with relative paths,
-hosted on GitHub Pages, calling the Pula Finance backend API over HTTPS
+hosted on GitHub Pages, calling the Zaka backend API over HTTPS
 (see [backend/docs/API.md](backend/docs/API.md)).
 
 The frontend must present money movement exactly as the backend reports
@@ -26,10 +26,10 @@ it — never as instant or guaranteed:
 - **Auth** is name + phone + email + password + PIN; verification status
   is UNVERIFIED and must be shown as such. Account recovery delivery is
   not configured — say so; never claim an email/SMS was sent.
-- **Company:** Pula Finance (operated by Zaka Company Limited), Republic
+- **Company:** Zaka (operated by Zaka Company Limited), Republic
   of Botswana, [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke).
 - **Licensing:** status has not been independently verified and no licence
-  details are stated. Never present Pula Finance as licensed, insured, or
+  details are stated. Never present Zaka as licensed, insured, or
   affiliated/in partnership with Orange Money.
   See the legal disclosure in [README.md](README.md).
 

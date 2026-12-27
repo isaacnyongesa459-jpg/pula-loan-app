@@ -1,10 +1,10 @@
-# Pula Finance — Your Money. Your Opportunities.
+# Zaka — Your Money. Your Opportunities.
 
-**Pula Finance (operated by Zaka Company Limited)** · Jurisdiction: Republic of Botswana · Official contact email: [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)
+**Zaka (operated by Zaka Company Limited)** · Jurisdiction: Republic of Botswana · Official contact email: [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)
 
-Pula Finance is a Botswana-inspired wallet and lending application (BWP), with dark/light themes and genuine Botswana photography (see IMAGE-CREDITS.md): accounts with password + PIN,
+Zaka is a Botswana-inspired wallet and lending application (BWP), with dark/light themes and genuine Botswana photography (see IMAGE-CREDITS.md): accounts with password + PIN,
 Orange Money deposits verified by an admin, withdrawals processed by an
-admin, internal Pula Finance-to-Pula Finance transfers, loan applications, savings,
+admin, internal Zaka-to-Zaka transfers, loan applications, savings,
 rewards points and support.
 
 ## How money actually moves (no fake success)
@@ -37,7 +37,7 @@ rewards points and support.
   admin has both enabled the promotion and flagged it as funded
   (`PUT /api/admin/config/promo`). Both default to **off**, so new
   accounts start at BWP 0.00.
-- **Transfers** — internal Pula Finance-to-Pula Finance transfers debit/credit ledger
+- **Transfers** — internal Zaka-to-Zaka transfers debit/credit ledger
   balances atomically (PIN required, idempotency keys supported) and
   report success only after the transaction commits. External Orange
   Money sending is **not configured**: it returns 503
@@ -63,15 +63,15 @@ log. Any frontend-local storage is a cache, never proof of balance.
 
 ## Legal / licensing disclosure
 
-> **Brand:** Pula Finance
-> **Operator:** Pula Finance (operated by Zaka Company Limited)
+> **Brand:** Zaka
+> **Operator:** Zaka (operated by Zaka Company Limited)
 > **Jurisdiction:** Republic of Botswana
 > **Official contact email:** [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)
 > **Licensing status: NOT INDEPENDENTLY VERIFIED.** No licensing
 > documents were supplied for verification in this update, and no licence
 > number, licensing authority or approval date is stated. Company
 > operation by Zaka Company Limited must not be confused with a financial
-> services licence. Pula Finance does **not** claim to be a licensed bank,
+> services licence. Zaka does **not** claim to be a licensed bank,
 > lender, e-money issuer or payment service provider, and balances are
 > **not** claimed to be insured or deposit-protected. No licence,
 > authorisation or partnership (including with Orange Money) should be

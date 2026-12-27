@@ -1,4 +1,4 @@
-# Image Credits — Pula Finance
+# Image Credits — Zaka
 
 All photographs below are genuine Botswana photographs sourced from Wikimedia Commons on 2026-12-27 via the Commons API (`commons.wikimedia.org/w/api.php`). Each file's licence was verified from Commons `imageinfo` extmetadata (`LicenseShortName`, `Artist`, `Credit`) before download; only CC0 / CC BY / CC BY-SA / public-domain files were used. No AI-generated images, no stock photos from other countries, and no political leaders are included.
 

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * All API routes for Pula Finance — "Your Money. Your Opportunities."
+ * All API routes for Zaka — "Your Money. Your Opportunities."
  *
  * Honest-money architecture:
  *  - Deposits create PENDING_VERIFICATION payment requests and credit
@@ -16,7 +16,7 @@
  *  - The P100 joining reward is credited only when the admin promo
  *    config is both enabled and flagged funded (default: off).
  *  - External Orange Money sending is not configured and never reports
- *    success. Internal Pula Finance-to-Pula Finance transfers move ledger balances
+ *    success. Internal Zaka-to-Zaka transfers move ledger balances
  *    atomically and report success only after the transaction commits.
  *  - Loan approval is a decision only; funds are credited only when an
  *    admin confirms actual disbursement with an external reference.
@@ -100,8 +100,8 @@ async function publicConfig(prisma) {
     orangeMoneyReceiving: lib.receivingDestination(receivingNumber),
     payments: payments.describe(),
     licensingStatus: lib.ZAKA.licensingStatus,
-    licensingNote: 'Pula Finance (operated by Zaka Company Limited), Republic of Botswana. Licensing status has not been independently verified and no licence details are stated. '
-      + 'Pula Finance does not claim to be licensed, insured, or affiliated or in partnership with Orange Money. Contact: zakapulacompany2345@go.ke.',
+    licensingNote: 'Zaka (operated by Zaka Company Limited), Republic of Botswana. Licensing status has not been independently verified and no licence details are stated. '
+      + 'Zaka does not claim to be licensed, insured, or affiliated or in partnership with Orange Money. Contact: zakapulacompany2345@go.ke.',
   };
 }
 
@@ -214,10 +214,10 @@ function createRouter() {
     const email = body.email.toLowerCase();
     const prisma = getPrisma();
     if (await prisma.user.findUnique({ where: { phone } })) {
-      return res.status(409).json({ error: 'PHONE_ALREADY_REGISTERED', message: 'This phone number already has a Pula Finance account. Sign in instead.' });
+      return res.status(409).json({ error: 'PHONE_ALREADY_REGISTERED', message: 'This phone number already has a Zaka account. Sign in instead.' });
     }
     if (await prisma.user.findUnique({ where: { email } })) {
-      return res.status(409).json({ error: 'EMAIL_ALREADY_REGISTERED', message: 'This email already has a Pula Finance account. Sign in instead.' });
+      return res.status(409).json({ error: 'EMAIL_ALREADY_REGISTERED', message: 'This email already has a Zaka account. Sign in instead.' });
     }
     let referrer = null;
     if (body.referralCode) referrer = await prisma.user.findUnique({ where: { referralCode: body.referralCode.trim().toUpperCase() } });
@@ -253,14 +253,14 @@ function createRouter() {
           narration: 'Joining reward — funded promotion credited on registration',
         } });
         await tx.notification.create({ data: { userId: u.id, title: 'Joining reward credited',
-          body: `BWP ${reward.toFixed(2)} joining reward credited to your Pula Finance wallet.` } });
+          body: `BWP ${reward.toFixed(2)} joining reward credited to your Zaka wallet.` } });
       }
       if (referrer) {
         await tx.referral.create({ data: { referrerId: referrer.id, referredUserId: u.id, status: 'REWARDED' } });
         await tx.reward.create({ data: { userId: referrer.id, kind: 'REFERRAL_POINTS', points: 50, note: 'Referral points (not cash, not convertible to money)' } });
         await tx.reward.create({ data: { userId: u.id, kind: 'WELCOME_POINTS', points: 20, note: 'Welcome points (not cash, not convertible to money)' } });
       }
-      await tx.notification.create({ data: { userId: u.id, title: 'Welcome to Pula Finance',
+      await tx.notification.create({ data: { userId: u.id, title: 'Welcome to Zaka',
         body: 'Your Money. Your Opportunities. Deposits are credited only after an admin verifies receipt of funds. '
           + 'Your identity verification status is UNVERIFIED.' } });
       return u;
@@ -269,8 +269,8 @@ function createRouter() {
       user: publicUser(user), balanceBwp: reward,
       joiningReward: { amountBwp: promo.amountBwp, creditedBwp: reward, available: reward > 0 },
       message: reward > 0
-        ? 'Pula Finance account created and the funded joining reward was credited. Sign in with your phone/email and password, or phone and PIN.'
-        : 'Pula Finance account created with a zero balance. No joining reward is currently funded. Sign in with your phone/email and password, or phone and PIN.',
+        ? 'Zaka account created and the funded joining reward was credited. Sign in with your phone/email and password, or phone and PIN.'
+        : 'Zaka account created with a zero balance. No joining reward is currently funded. Sign in with your phone/email and password, or phone and PIN.',
     });
   }));
 
@@ -299,7 +299,7 @@ function createRouter() {
     if (!credentialOk) {
       return res.status(401).json({ error: 'INVALID_CREDENTIALS', message: 'Phone/email or password/PIN is incorrect.' });
     }
-    if (user.status === 'SUSPENDED') return res.status(403).json({ error: 'ACCOUNT_SUSPENDED', message: 'This Pula Finance account is suspended. Contact support.' });
+    if (user.status === 'SUSPENDED') return res.status(403).json({ error: 'ACCOUNT_SUSPENDED', message: 'This Zaka account is suspended. Contact support.' });
     const ttl = 60 * 60 * 24 * 7;
     const token = lib.signToken({ sub: user.id, role: 'user' }, tokenSecret(), { expiresInSeconds: ttl });
     await prisma.session.create({ data: { userId: user.id, tokenHash: lib.hashToken(token), expiresAt: new Date(Date.now() + ttl * 1000) } });
@@ -348,7 +348,7 @@ function createRouter() {
       delivered: false,
       deliveryConfigured: recoveryDeliveryConfigured(),
       message: 'No email or SMS was sent: account-recovery delivery is not configured on this server. '
-        + 'Contact Pula Finance support to recover your account. If a delivery channel is configured later, '
+        + 'Contact Zaka support to recover your account. If a delivery channel is configured later, '
         + 'a single-use recovery link valid for one hour will be sent through it.',
     });
   }));
@@ -594,7 +594,7 @@ function createRouter() {
     });
     return res.json({ ok: true, numberMasked: lib.maskPhone(number), holder: body.holder,
       verificationStatus: 'UNVERIFIED',
-      note: 'Saved as UNVERIFIED. Pula Finance has not verified ownership of this number.' });
+      note: 'Saved as UNVERIFIED. Zaka has not verified ownership of this number.' });
   }));
 
   const amountSchema = z.object({ amount: z.number().positive().max(1000000) });
@@ -604,7 +604,7 @@ function createRouter() {
     pin: z.string().regex(/^\d{4,6}$/),
     idempotencyKey: z.string().trim().min(4).max(120).optional(),
   });
-  // Internal Pula Finance-to-Pula Finance transfer: atomic conditional debit + credit.
+  // Internal Zaka-to-Zaka transfer: atomic conditional debit + credit.
   // Success is reported only after the ledger transaction commits.
   router.post('/wallet/transfer', requireAuth, asyncH(async (req, res) => {
     const body = parse(transferSchema, req.body, res); if (!body) return;
@@ -624,7 +624,7 @@ function createRouter() {
     const recipient = await prisma.user.findUnique({ where: { phone } });
     if (!recipient) {
       return res.status(404).json({ error: 'RECIPIENT_NOT_FOUND',
-        message: 'No Pula Finance account with that number. External Orange Money sending is not configured.' });
+        message: 'No Zaka account with that number. External Orange Money sending is not configured.' });
     }
     if (recipient.status === 'SUSPENDED') {
       return res.status(422).json({ error: 'RECIPIENT_SUSPENDED', message: 'The recipient account cannot receive transfers.' });
@@ -639,12 +639,12 @@ function createRouter() {
         amountBwp: -check.amount, balanceAfterBwp: from.balanceBwp, counterpartyPhone: phone,
         counterpartyName: recipient.fullName, reference,
         idempotencyKey: scopedKey(req.user.id, body.idempotencyKey),
-        narration: body.narration || 'Pula Finance transfer' } });
+        narration: body.narration || 'Zaka transfer' } });
       await tx.transaction.create({ data: { userId: recipient.id, type: 'TRANSFER_IN', status: 'COMPLETED',
         amountBwp: check.amount, balanceAfterBwp: to.balanceBwp, counterpartyPhone: req.user.phone,
         counterpartyName: req.user.fullName, reference: `${reference}-IN`,
-        narration: body.narration || 'Pula Finance transfer received' } });
-      await tx.notification.create({ data: { userId: recipient.id, title: 'Pula Finance transfer received',
+        narration: body.narration || 'Zaka transfer received' } });
+      await tx.notification.create({ data: { userId: recipient.id, title: 'Zaka transfer received',
         body: `BWP ${check.amount.toFixed(2)} from ${req.user.fullName}. Reference ${reference}.` } });
       return from;
     });
@@ -695,7 +695,7 @@ function createRouter() {
       label: z.string().trim().min(2).max(100), accountReference: z.string().trim().min(4).max(60) }), req.body, res); if (!body) return;
     // verificationStatus intentionally not accepted: always UNVERIFIED.
     const account = await getPrisma().financialAccount.create({ data: { userId: req.user.id, ...body } });
-    return res.status(201).json({ account, note: 'Saved as UNVERIFIED. Pula Finance does not verify or link external accounts here.' });
+    return res.status(201).json({ account, note: 'Saved as UNVERIFIED. Zaka does not verify or link external accounts here.' });
   }));
   router.delete('/financial-accounts/:id', requireAuth, asyncH(async (req, res) => {
     const r = await getPrisma().financialAccount.deleteMany({ where: { id: req.params.id, userId: req.user.id } });
@@ -804,7 +804,7 @@ function createRouter() {
       await tx.transaction.create({ data: { userId: req.user.id, type: 'LOAN_REPAYMENT', status: 'COMPLETED',
         amountBwp: -amount, balanceAfterBwp: w.balanceBwp, reference,
         idempotencyKey: scopedKey(req.user.id, body.idempotencyKey),
-        narration: 'Loan repayment from Pula Finance wallet' } });
+        narration: 'Loan repayment from Zaka wallet' } });
       return { loan: l, balanceBwp: num(w.balanceBwp) };
     });
     return res.json({ status: 'COMPLETED', reference, ...updated, message: 'Repayment recorded.' });
@@ -1109,7 +1109,7 @@ function createRouter() {
         narration: 'Deposit verified by admin — funds received via Orange Money' } });
       await tx.paymentRequest.update({ where: { id: request.id }, data: { transactionId: entry.id } });
       await tx.notification.create({ data: { userId: request.userId, title: 'Deposit verified',
-        body: `BWP ${amount.toFixed(2)} credited to your Pula Finance wallet. Reference ${request.reference}.` } });
+        body: `BWP ${amount.toFixed(2)} credited to your Zaka wallet. Reference ${request.reference}.` } });
       const updated = await tx.paymentRequest.findUnique({ where: { id: request.id } });
       return { request: updated, balanceBwp: num(wallet.balanceBwp) };
     });
@@ -1308,7 +1308,7 @@ function createRouter() {
         idempotencyKey: `loan-disburse:${app.id}`,
         narration: `Loan disbursement confirmed by admin (external reference ${body.externalPaymentReference}). Fee not collected.` } });
       await tx.notification.create({ data: { userId: app.userId, title: 'Loan disbursed',
-        body: `BWP ${num(app.amountBwp).toFixed(2)} credited to your Pula Finance wallet. Total repayable `
+        body: `BWP ${num(app.amountBwp).toFixed(2)} credited to your Zaka wallet. Total repayable `
           + `BWP ${num(app.totalRepayableBwp).toFixed(2)} including the displayed fee.` } });
       const application = await tx.loanApplication.findUnique({ where: { id: app.id } });
       return { application, loan, balanceBwp: num(wallet.balanceBwp) };
@@ -1431,7 +1431,7 @@ function createRouter() {
     if (!conv) return res.status(404).json({ error: 'NOT_FOUND' });
     const message = await prisma.supportMessage.create({ data: { conversationId: conv.id, sender: 'ADMIN', senderId: req.admin.id, body: body.message } });
     await prisma.supportConversation.update({ where: { id: conv.id }, data: { status: 'ANSWERED' } });
-    await notify(prisma, conv.userId, 'Support reply', 'Pula Finance support replied to your conversation.');
+    await notify(prisma, conv.userId, 'Support reply', 'Zaka support replied to your conversation.');
     await audit(prisma, 'ADMIN', req.admin.id, 'SUPPORT_REPLY', 'SupportConversation', conv.id, {});
     return res.status(201).json({ message });
   }));

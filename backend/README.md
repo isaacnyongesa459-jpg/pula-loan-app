@@ -1,4 +1,4 @@
-# Pula Finance — Backend
+# Zaka — Backend
 
 **Your Money. Your Opportunities.** Node/Express + Prisma/PostgreSQL API.
 
@@ -11,7 +11,7 @@ calculated/displayed only with collection disabled
 (403 `FEE_COLLECTION_NOT_AUTHORISED`), the P100 joining reward pays only
 when the admin promo is enabled and funded (default off), and the
 default Orange Money receiving number `00000000` is a flagged test
-destination. Pula Finance is operated by Zaka Company Limited in the
+destination. Zaka is operated by Zaka Company Limited in the
 Republic of Botswana (official contact email:
 [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)). Licensing
 status has not been independently verified — see the legal disclosure in

@@ -1,4 +1,4 @@
-# Pula Finance — "Your Money. Your Opportunities." — Render Blueprint.
+# Zaka — "Your Money. Your Opportunities." — Render Blueprint.
 # Manual-verification money movement: deposits credit only after admin
 # verification, withdrawals deduct only when an admin processes them,
 # and loan-fee collection is disabled. Licensing status has not been independently verified; see

@@ -15,23 +15,23 @@ test('required frontend files exist', () => {
     assert.ok(fs.existsSync(path.join(root, f)), f);
 });
 
-test('Pula Finance branding and company details everywhere', () => {
+test('Zaka branding and company details everywhere', () => {
   for (const f of FRONTEND) {
     assert.doesNotMatch(read(f), /demo mode|simulated financial/i, f);
   }
-  assert.match(read('index.html'), /Pula Finance/);
+  assert.match(read('index.html'), /Zaka/);
   const app = read('assets/js/app.js');
-  for (const s of ['Pula Finance (operated by Zaka Company Limited)',
+  for (const s of ['Zaka (operated by Zaka Company Limited)',
     'Republic of Botswana', 'zakapulacompany2345@go.ke',
     'mailto:${COMPANY.email}', 'Your Money. Your Opportunities.'])
     assert.ok(app.includes(s), s);
   assert.match(read('assets/js/app.js'), /Your Money\. Your Opportunities\./);
   assert.match(read('assets/js/logic.js'), /root\.ZakaLogic/);
-  assert.match(read('icons/icon.svg'), />P</);
+  assert.match(read('icons/icon.svg'), />Z</);
   const manifest = JSON.parse(read('manifest.webmanifest'));
-  assert.equal(manifest.short_name, 'Pula Finance');
+  assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /pula-finance-v5/);
+  assert.match(read('service-worker.js'), /zaka-v6/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -69,7 +69,7 @@ test('design: Botswana blue, dark+light, fixed bottom nav, photos', () => {
 test('homepage: hero, CTAs, how it works, services, security, FAQ, footer', () => {
   const app = read('assets/js/app.js');
   for (const s of ['Financial Opportunities Made Simple.', 'Apply for a Loan',
-    'Create an Account', 'How Pula Finance Works', 'Services', 'Security & privacy',
+    'Create an Account', 'How Zaka Works', 'Services', 'Security & privacy',
     'Frequently asked questions', 'Your Money. Your Opportunities.'])
     assert.ok(app.includes(s), s);
   // No invented stats/testimonials
@@ -214,7 +214,7 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   const app = read('assets/js/app.js'), css = read('assets/css/app.css');
   for (const s of ["'home','⌂','Home'", "'loans','▣','Loans'", "'wallet','◉','Wallet'",
     "'transactions','🧾','Transactions'", "'profile','👤','Profile'",
-    'Financial education', 'About Pula Finance', 'data-action="theme"',
+    'Financial education', 'About Zaka', 'data-action="theme"',
     'assets/images/gaborone.webp', 'loading="lazy"', 'IMAGE-CREDITS.md'])
     assert.ok(app.includes(s), s);
   assert.match(css, /html\[data-theme="dark"\]/);
@@ -236,15 +236,15 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(sw, /skipWaiting/);
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     const js = read(f);
-    assert.ok(js.includes("register('service-worker.js?v=5',{updateViaCache:'none'})"), f);
+    assert.ok(js.includes("register('service-worker.js?v=6',{updateViaCache:'none'})"), f);
     assert.ok(js.includes('reg.update()'), f);
     assert.ok(js.includes("'controllerchange'"), f);
     assert.ok(js.includes('swReloaded'), f);
   }
   for (const f of ['index.html', 'admin.html', 'offline.html'])
-    assert.ok(read(f).includes('assets/css/app.css?v=5'), f);
-  assert.ok(read('index.html').includes('assets/js/app.js?v=5'));
-  assert.ok(read('index.html').includes('assets/js/logic.js?v=5'));
-  assert.ok(read('admin.html').includes('assets/js/admin.js?v=5'));
-  assert.ok(read('admin.html').includes('assets/js/logic.js?v=5'));
+    assert.ok(read(f).includes('assets/css/app.css?v=6'), f);
+  assert.ok(read('index.html').includes('assets/js/app.js?v=6'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=6'));
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=6'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=6'));
 });
