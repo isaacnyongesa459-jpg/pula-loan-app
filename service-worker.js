@@ -1,4 +1,4 @@
-const CACHE = "zaka-v3";
+const CACHE = "pula-finance-v4";
 const ASSETS = ["./", "./index.html", "./admin.html", "./offline.html", "./manifest.webmanifest",
   "./assets/css/app.css", "./assets/js/logic.js", "./assets/js/app.js", "./assets/js/admin.js",
   "./icons/icon.svg"];

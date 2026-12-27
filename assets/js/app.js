@@ -1,5 +1,5 @@
 'use strict';
-/* Zaka — Your Money. Your Opportunities.
+/* Pula Finance — Your Money. Your Opportunities.
    Local mode (until the server is deployed): account data is stored on this
    device. Customer actions never credit or debit a balance by themselves —
    deposits, transfers, bills, airtime, savings moves and rewards are
@@ -11,6 +11,9 @@ const KEY = 'zaka_v1';
 const LEGACY_KEYS = ['pula_sandbox_v1']; // read once, for continuity, then removed
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COMPANY={brand:'Pula Finance',operator:'Pula Finance (operated by Zaka Company Limited)',jurisdiction:'Republic of Botswana',email:'zakapulacompany2345@go.ke',tagline:'Your Money. Your Opportunities.'};
+const emailLink=()=>`<a href="mailto:${COMPANY.email}">${COMPANY.email}</a>`;
+const companyLine=()=>`Pula Finance (operated by Zaka Company Limited) · Republic of Botswana · ${emailLink()}`;
 let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {},
     loanStep = 1, loanData = {}, currentLoanId = null, depositDraft = null,
     withdrawDraft = null, legalDoc = 'terms', pendingIntent = null;
@@ -32,7 +35,7 @@ function normaliseState(x){
   out.settings=Object.assign(d.settings,(x&&x.settings)||{});
   for(const k of['transactions','loans','goals','accounts','favourites','notifications','support','dataRequests'])
     if(!Array.isArray(out[k]))out[k]=[];
-  // Normalise any pre-Zaka record labels carried over by the migration.
+  // Normalise any earlier record labels carried over by the migration.
   out.transactions.forEach(t=>{
     const c=String(t.category||'');
     if(/deposit/i.test(c))t.category='Deposits';
@@ -87,13 +90,13 @@ function receivingNumber(){return String(S.config.orangeReceivingNumber||'000000
 function receivingWarning(){
   const n=receivingNumber();
   if(L.isTestDestination(n))return `<div class="notice"><strong>Test destination:</strong> <strong>${esc(n)}</strong> is a test destination, not an active Orange Money account. <strong>Do not send real money to this test number.</strong> No payment sent to it can be received or verified. Deposits can only be credited after a real receiving number is configured and your payment is verified.</div>`;
-  return `<div class="info">Send only to the Zaka Orange Money receiving number shown here: <strong>${esc(n)}</strong>. Always check the number and use your unique reference. Your balance is credited only after your payment is verified — never on submission alone.</div>`;}
+  return `<div class="info">Orange Money is a third-party payment service; Pula Finance does not claim an official partnership or affiliation with Orange Money. Send only to the Pula Finance receiving number shown here (the receiving account is operated for Pula Finance, not by Orange Money): <strong>${esc(n)}</strong>. Always check the number and use your unique reference. Your balance is credited only after your payment is verified — never on submission alone.</div>`;}
 async function hashSecret(secret,salt){const data=new TextEncoder().encode(salt+':'+secret);
   const buf=await crypto.subtle.digest('SHA-256',data);
   return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');}
-function initials(n){return String(n||'Z').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'Z';}
+function initials(n){return String(n||'P').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'P';}
 function statusPill(s){const c=/^approved$|verified|completed|credited|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
-function logo(){return `<div class="logo"><div class="logo-mark">Z</div><div><strong>Zaka</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>`;}
+function logo(){return `<div class="logo"><div class="logo-mark">P</div><div><strong>Pula Finance</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>`;}
 /* Real Botswana photographs (Wikimedia Commons, credits in IMAGE-CREDITS.md).
    Local WebP first; if a binary asset is missing on the host, fall back to the
    same Commons file so the live site never shows broken imagery. */
@@ -112,7 +115,7 @@ function photo(key,cls){const ph=PHOTOS[key];if(!ph)return'';return `<img class=
 function photoCard(key,title,sub){const ph=PHOTOS[key];if(!ph)return'';return `<figure class="photo-card"><img src="${ph[0]}" data-f="${ph[2]}" alt="${ph[1]}" loading="lazy" decoding="async" onerror="${PHOTO_FALLBACK}"><figcaption>${title}<small>${sub}</small></figcaption></figure>`;}
 function field(label,name,type='text',val='',attrs=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${attrs}></label>`;}
 function formData(form){return Object.fromEntries(new FormData(form).entries());}
-function licensingDisclosure(){return `<div class="notice"><strong>Important disclosure:</strong> Zaka's operator details and licensing status are <strong>[TO BE COMPLETED]</strong> and have <strong>not been verified</strong>. Nothing in this app is a claim that Zaka is licensed, insured, a bank, or affiliated with Orange Money. Do not send money to any number shown here until the operator, licensing and receiving account have been verified through official channels.</div>`;}
+function licensingDisclosure(){return `<div class="notice"><strong>Important disclosure:</strong> Pula Finance is operated by <strong>Zaka Company Limited</strong> in the <strong>Republic of Botswana</strong>. Contact: ${emailLink()}. Pula Finance's licensing status has <strong>not been independently verified</strong>, and no licence number is stated here. Nothing in this app is a claim that Pula Finance is licensed, insured, a bank, or affiliated or in partnership with Orange Money. Do not send money to any test destination or unverified number.</div>`;}
 function pendingModal(title,ref,amount,extra){
   modal(`<div class="successicon">◷</div><h2>${esc(title)}</h2>
   <p>Reference <strong>${esc(ref)}</strong>${amount!=null?`<br>Amount <strong>${L.formatBWP(amount)}</strong>`:''}<br>Status ${statusPill(extra&&extra.status||'Pending Verification')}</p>
@@ -143,56 +146,56 @@ function render(){reload();renderNav();const app=$('#app');
 /* ---------- Legal ---------- */
 const LEGAL={
  terms:{title:'Terms and Conditions',body:`
-  <p>These terms govern your use of the Zaka app and services.</p>
-  <h2>1. Operator</h2><p>Zaka is operated by <strong>[TO BE COMPLETED — legal operator name]</strong>, registered in <strong>[TO BE COMPLETED — jurisdiction]</strong>, registration number <strong>[TO BE COMPLETED]</strong>. Contact: <strong>[TO BE COMPLETED]</strong>.</p>
-  <h2>2. Licensing disclosure</h2><p>The operator's licensing status has not been verified and must be completed here before services are offered to the public: <strong>[TO BE COMPLETED — licence type, regulator and licence number, if any]</strong>. Nothing in this app should be read as a claim that Zaka is licensed or insured.</p>
+  <p>These terms govern your use of the Pula Finance app and services.</p>
+  <h2>1. Operator</h2><p><strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Official contact email: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>.</p>
+  <h2>2. Licensing disclosure</h2><p>Pula Finance's licensing status has <strong>not been independently verified</strong>, and no licence number, licensing authority or approval date is stated in this app. Company operation by Zaka Company Limited must not be read as a financial services licence. Nothing in this app should be read as a claim that Pula Finance is licensed, insured, a bank, or affiliated or in partnership with Orange Money.</p>
   <h2>3. Eligibility and accounts</h2><p>You must provide accurate registration details. Your identity status remains <strong>Unverified</strong> until identity verification is completed through an approved process. You are responsible for keeping your password and PIN secret.</p>
   <h2>4. Services and verification</h2><p>Loan applications, deposits, withdrawals, transfers, bill payments, airtime purchases, savings moves and rewards are subject to review and verification. A request shown as Pending Verification or Pending Processing has not been completed, and no balance changes until verification or processing is recorded.</p>
   <h2>5. No guarantee</h2><p>Submitting a loan application does not guarantee approval. Savings projections are illustrative only; returns are not guaranteed.</p>
-  <h2>6. Changes</h2><p>These terms may be updated. The version in the app at the time of your transaction applies, subject to applicable law in <strong>[TO BE COMPLETED — jurisdiction]</strong>.</p>`},
+  <h2>6. Changes</h2><p>These terms may be updated. The version in the app at the time of your transaction applies, subject to applicable law in the <strong>Republic of Botswana</strong>.</p>`},
  privacy:{title:'Privacy Policy',body:`
-  <p>This policy explains how Zaka handles personal information.</p>
-  <h2>1. Data controller</h2><p><strong>[TO BE COMPLETED — operator legal name and contact]</strong>, <strong>[TO BE COMPLETED — jurisdiction]</strong>.</p>
+  <p>This policy explains how Pula Finance handles personal information.</p>
+  <h2>1. Data controller</h2><p><strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>.</p>
   <h2>2. Information we collect</h2><ul><li>Registration details: full name, phone, email, Orange Money number and account holder name.</li><li>Loan application details you submit, including identity and employment information.</li><li>Transaction, support and device records needed to operate and secure the service.</li></ul>
   <h2>3. How it is used</h2><p>To operate your account, assess applications, verify payments, prevent fraud, provide support, and meet legal obligations. We do not sell personal information.</p>
   <h2>4. Local storage</h2><p>Until the server deployment is live, account data entered in this app is stored on your device. Passwords and PINs are stored only as salted hashes locally; server authentication and encrypted server storage apply when deployed. Clearing this browser's site data deletes the local copy.</p>
-  <h2>5. Your rights</h2><p>You may request access, correction or deletion of your information through Help in the app or at <strong>[TO BE COMPLETED — privacy contact]</strong>, subject to legal retention duties in <strong>[TO BE COMPLETED — jurisdiction]</strong>.</p>`},
+  <h2>5. Your rights</h2><p>You may request access, correction or deletion of your information through Help in the app or at <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>, subject to legal retention duties in the <strong>Republic of Botswana</strong>.</p>`},
  loan:{title:'Loan Agreement',body:`
-  <p>This is the standard form of loan agreement for Zaka loans. Your individual agreement is confirmed with your approved amount and repayment period before any disbursement.</p>
-  <h2>1. Parties</h2><p>Lender: <strong>[TO BE COMPLETED — operator legal name]</strong>, <strong>[TO BE COMPLETED — jurisdiction]</strong>. Borrower: the registered account holder. The lender's licensing status has not been verified: <strong>[TO BE COMPLETED — licence details, if any]</strong>.</p>
+  <p>This is the standard form of loan agreement for Pula Finance loans. Your individual agreement is confirmed with your approved amount and repayment period before any disbursement.</p>
+  <h2>1. Parties</h2><p>Lender/operator: <strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Borrower: the registered account holder. The lender's licensing status has <strong>not been independently verified</strong> and no licence details are stated here.</p>
   <h2>2. Application and decision</h2><p>Applications move through Submitted, Under Review, and then Approved or Rejected. Approval is never guaranteed and no disbursement is made by the app automatically.</p>
   <h2>3. Fee</h2><p>A loan fee of <strong>20%</strong> of the requested amount is shown transparently before you submit (the percentage is admin-configurable and the amount shown on your application is the one that applies). <strong>The fee is not collected in this app. Fee collection is disabled pending authorisation</strong>, and you must not pay any fee to any number shown here until collection is authorised and verified through official channels.</p>
   <h2>4. Repayment</h2><p>You repay the agreed total over the period confirmed on approval. Repayment requests are recorded as Pending Verification and reduce your loan balance only after verification.</p>
-  <h2>5. Default</h2><p>Late or missed repayments may affect future eligibility and may be pursued under the laws of <strong>[TO BE COMPLETED — jurisdiction]</strong>. Any charges for late payment must be disclosed here before lending begins: <strong>[TO BE COMPLETED]</strong>.</p>`},
+  <h2>5. Default</h2><p>Late or missed repayments may affect future eligibility and may be pursued under the laws of the <strong>Republic of Botswana</strong>. No late-payment charge applies unless it is disclosed in this agreement and agreed before lending begins.</p>`},
  fees:{title:'Fees and Charges',body:`
   <h2>Loan fee</h2><p><strong>20%</strong> of the requested loan amount (admin-configurable; the percentage and amount are shown on your application before you submit). Example: a P1,000.00 request shows a P200.00 fee. <strong>The fee is not collected in this app — fee collection is disabled pending authorisation.</strong> Never pay a fee to a test destination or any unverified number.</p>
   <h2>Withdrawals</h2><p>Minimum withdrawal: <strong>P200.00</strong> (admin-configurable). No withdrawal fee is charged in this app; any future fee must be listed here before it applies.</p>
-  <h2>Deposits, transfers, bills and airtime</h2><p>No Zaka fee is charged in this app for deposit, transfer, bill or airtime requests. Your mobile money provider may charge its own fees under its terms.</p>
-  <h2>Other charges</h2><p>None. Any new charge will be added to this page before it takes effect. Operator: <strong>[TO BE COMPLETED]</strong>, <strong>[TO BE COMPLETED — jurisdiction]</strong>. Licensing status not verified: <strong>[TO BE COMPLETED]</strong>.</p>`},
+  <h2>Deposits, transfers, bills and airtime</h2><p>No Pula Finance fee is charged in this app for deposit, transfer, bill or airtime requests. Your mobile money provider may charge its own fees under its terms.</p>
+  <h2>Other charges</h2><p>None. Any new charge will be added to this page before it takes effect. Operator: <strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  withdrawal:{title:'Withdrawal Policy',body:`
   <h2>Minimum and balance</h2><p>The minimum withdrawal is <strong>P200.00</strong> (admin-configurable). You cannot request more than your available verified balance.</p>
   <h2>Destination</h2><p>Withdrawals can only be requested to the Orange Money number registered on your account.</p>
   <h2>Processing</h2><p>A withdrawal request is recorded as <strong>Pending Processing</strong>. Your balance is not deducted and no money is sent at request time; funds are deducted only when the withdrawal is processed after verification. If your balance no longer covers the request at processing time, it cannot be completed and may be rejected.</p>
   <h2>Rejection</h2><p>Rejected requests do not change your balance. The recorded status in your transaction history is the source of truth.</p>
-  <p>Operator: <strong>[TO BE COMPLETED]</strong>, <strong>[TO BE COMPLETED — jurisdiction]</strong>. Licensing status not verified: <strong>[TO BE COMPLETED]</strong>.</p>`},
+  <p>Operator: <strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  deposit:{title:'Deposit Policy',body:`
-  <h2>How deposits work</h2><p>Submit a deposit request in the app to get a unique reference, then send to the Zaka Orange Money receiving number shown in the app, using that reference.</p>
+  <h2>How deposits work</h2><p>Submit a deposit request in the app to get a unique reference, then send to the Pula Finance Orange Money receiving number shown in the app, using that reference.</p>
   <h2>Verification</h2><p>Your request is recorded as <strong>Pending Verification</strong> and your balance is <strong>not credited</strong> on submission. The balance is credited only after your payment is verified against the reference. Unverified or unmatched payments are not credited.</p>
   <h2>Test destination warning</h2><p>If the receiving number shown is <strong>00000000</strong>, it is a <strong>test destination</strong>, not an active Orange Money account. <strong>Do not send real money to this test number</strong> — it cannot be received or verified.</p>
   <h2>Joining reward</h2><p>A joining reward (currently P100.00 when offered) is credited only if the promotion is enabled by the administrator at registration. It is not guaranteed for every account.</p>
-  <p>Operator: <strong>[TO BE COMPLETED]</strong>, <strong>[TO BE COMPLETED — jurisdiction]</strong>. Licensing status not verified: <strong>[TO BE COMPLETED]</strong>.</p>`},
+  <p>Operator: <strong>Pula Finance (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  support:{title:'Customer Support Policy',body:`
-  <h2>How to reach us</h2><p>In-app support: Help → Customer care. Email: <strong>[TO BE COMPLETED]</strong>. Phone/WhatsApp: <strong>[TO BE COMPLETED]</strong>. Hours: <strong>[TO BE COMPLETED]</strong>.</p>
+  <h2>How to reach us</h2><p>In-app support: Help → Customer care. Official contact email: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. No official phone or WhatsApp number is published in this app.</p>
   <h2>What to include</h2><p>Your full name, registered phone number, and the transaction or application reference (for example ZK-…) so we can find your record. Never share your password or PIN with anyone, including support.</p>
-  <h2>Response</h2><p>Messages sent in the app are recorded and answered in the same thread when support replies. No reply is generated automatically, and no response time is guaranteed until published here: <strong>[TO BE COMPLETED — target response time]</strong>.</p>
-  <h2>Complaints</h2><p>If a complaint is not resolved, escalate to <strong>[TO BE COMPLETED — complaints contact / regulator]</strong> in <strong>[TO BE COMPLETED — jurisdiction]</strong>.</p>`}
+  <h2>Response</h2><p>Messages sent in the app are recorded and answered in the same thread when support replies. No reply is generated automatically, and no specific response time is guaranteed.</p>
+  <h2>Complaints</h2><p>If a complaint is not resolved through in-app support, email <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a> with your reference so it can be reviewed. This does not limit any right you may have to approach a competent authority or court in the Republic of Botswana.</p>`}
 };
 function legalLinks(){return Object.entries(LEGAL).map(([k,v])=>`<a href="#" data-action="legal" data-doc="${k}">${v.title}</a>`).join(' · ');}
 function vLegal(){const doc=LEGAL[legalDoc]||LEGAL.terms;
   return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a>${S.user?'<a href="#" data-action="nav" data-view="help">Help</a>':''}</div></nav>
   <div class="card legal"><h1>${doc.title}</h1>${doc.body}
   ${licensingDisclosure()}
-  <p class="muted small">Last updated: [TO BE COMPLETED]. Operator and jurisdiction details must be completed before public launch.</p></div>
+  <p class="muted small">Pula Finance (operated by Zaka Company Limited) · Republic of Botswana · <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified.</p></div>
   <div class="card"><h3>All policies</h3><p>${legalLinks()}</p>
   <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'help':'welcome'}">Back</button></div>`;}
 
@@ -200,21 +203,21 @@ function vLegal(){const doc=LEGAL[legalDoc]||LEGAL.terms;
 function vWelcome(){
   const fee=S.config.feePercent;
   return `<nav class="topnav">${logo()}<div class="links">
-   <a class="hide-sm" href="#how">How Zaka Works</a><a class="hide-sm" href="#services">Services</a>
+   <a class="hide-sm" href="#how">How Pula Finance Works</a><a class="hide-sm" href="#services">Services</a>
    <a class="hide-sm" href="#security">Security</a><a class="hide-sm" href="#faq">FAQ</a>
    ${S.user?`<a href="#" data-action="nav" data-view="login">Login</a>`:`<a href="#" data-action="nav" data-view="login">Login</a>
    <button class="btn smallbtn" data-action="nav" data-view="register">Create an Account</button>`}
   </div></nav>
   <section class="hero">${photo('gaborone','hero-photo')}<div class="hero-copy"><div class="tagline">Your Money. Your Opportunities.</div>
    <h1>Financial Opportunities Made Simple.</h1>
-   <p>Zaka brings loans, a wallet, transfers, bill payments, airtime and savings goals together in one clear app for Botswana — with every fee shown up front and every payment verified before your balance changes.</p>
+   <p>Pula Finance brings loans, a wallet, transfers, bill payments, airtime and savings goals together in one clear app for Botswana — with every fee shown up front and every payment verified before your balance changes.</p>
    <div class="cta"><button class="btn" data-action="apply-loan">Apply for a Loan</button>
    ${S.user?`<button class="btn secondary" data-action="nav" data-view="login">Login with PIN</button>`
            :`<button class="btn secondary" data-action="nav" data-view="register">Create an Account</button>`}</div>
    <p class="small">New accounts start with a balance of P0.00.</p>
   </div></section><div class="flag-stripe" aria-hidden="true"></div>
   ${licensingDisclosure()}
-  <section class="section" id="how"><h2>How Zaka Works</h2><div class="cards3">
+  <section class="section" id="how"><h2>How Pula Finance Works</h2><div class="cards3">
    <div class="feature"><div class="stepnum">1</div><h3>Create your account</h3><p class="muted">Register with your full name, phone, email, a password and PIN, and your Orange Money number. Your identity stays Unverified until verification is completed.</p></div>
    <div class="feature"><div class="stepnum">2</div><h3>Apply or transact</h3><p class="muted">Apply for a loan with the ${fee}% fee shown transparently before you submit, or request a deposit, transfer, bill payment or airtime purchase.</p></div>
    <div class="feature"><div class="stepnum">3</div><h3>Verification before money moves</h3><p class="muted">Requests stay Pending Verification or Pending Processing until they are checked. Your balance only changes after verification — never on a tap alone.</p></div>
@@ -229,8 +232,8 @@ function vWelcome(){
      .map(([i,t,d])=>`<div class="feature"><div class="ic">${i}</div><h3>${t}</h3><p class="muted">${d}</p></div>`).join('')}
   </div></section>
   <section class="section" id="security"><h2>Security & privacy</h2><div class="cards2">
-   <div class="feature"><h3>Your PIN and password</h3><p class="muted">Your password and PIN are stored only as salted hashes on this device until server authentication is deployed. Never share them — Zaka support will never ask for them.</p></div>
-   <div class="feature"><h3>No unverified success</h3><p class="muted">Zaka never shows a payment as successful without verification. Pending items are labelled honestly in your history, and identity is shown as Unverified until it is actually verified.</p></div>
+   <div class="feature"><h3>Your PIN and password</h3><p class="muted">Your password and PIN are stored only as salted hashes on this device until server authentication is deployed. Never share them — Pula Finance support will never ask for them.</p></div>
+   <div class="feature"><h3>No unverified success</h3><p class="muted">Pula Finance never shows a payment as successful without verification. Pending items are labelled honestly in your history, and identity is shown as Unverified until it is actually verified.</p></div>
   </div></section>
   <section class="section" id="faq"><h2>Frequently asked questions</h2>
    ${[['How much is the loan fee?',`The loan fee is ${fee}% of the requested amount, shown before you submit. It is not collected in this app — fee collection is disabled pending authorisation. Never pay a fee to a test destination or unverified number.`],
@@ -241,15 +244,15 @@ function vWelcome(){
      .map(([q,a])=>`<details><summary>${q}</summary><p class="muted">${a}</p></details>`).join('')}
   </section>
   <footer class="footer">${logo()}
-   <div class="cols"><div><strong>Zaka</strong><br>Your Money. Your Opportunities.<br>Operator: [TO BE COMPLETED]<br>Jurisdiction: [TO BE COMPLETED]</div>
+   <div class="cols"><div><strong>Pula Finance</strong><br>Your Money. Your Opportunities.<br>Pula Finance (operated by Zaka Company Limited)<br>Jurisdiction: Republic of Botswana<br><a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></div>
    <div><strong>Legal</strong><br>${legalLinks()}</div>
-   <div><strong>Support</strong><br>${S.user?'<a href="#" data-action="nav" data-view="help">Help & customer care</a><br>':''}<a href="#" data-action="legal" data-doc="support">Customer Support Policy</a><br>Contact: [TO BE COMPLETED]</div></div>
-   <p>Licensing status has not been verified — see the disclosure above. Nothing here is a claim that Zaka is licensed or insured.</p>
+   <div><strong>Support</strong><br>${S.user?'<a href="#" data-action="nav" data-view="help">Help & customer care</a><br>':''}<a href="#" data-action="legal" data-doc="support">Customer Support Policy</a><br>Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></div></div>
+   <p>Licensing status has not been independently verified — see the disclosure above. Nothing here is a claim that Pula Finance is licensed, insured, or affiliated or in partnership with Orange Money.</p>
   </footer>`;
 }
 function vRegister(){const promo=S.config.promoEnabled;
-  return `${logo()}${photoCard('gaborone','Welcome to Zaka','Your Money. Your Opportunities.')}<h1>Create an Account</h1>
-  <p class="muted">Your new Zaka account starts with a balance of <strong>P0.00</strong>.${promo?` A joining reward of <strong>${L.formatBWP(S.config.promoAmount)}</strong> is currently enabled and will be credited on registration.`:' No joining reward is currently enabled.'}</p>
+  return `${logo()}${photoCard('gaborone','Welcome to Pula Finance','Your Money. Your Opportunities.')}<h1>Create an Account</h1>
+  <p class="muted">Your new Pula Finance account starts with a balance of <strong>P0.00</strong>.${promo?` A joining reward of <strong>${L.formatBWP(S.config.promoAmount)}</strong> is currently enabled and will be credited on registration.`:' No joining reward is currently enabled.'}</p>
   <form id="registerForm">
   ${field('Full name','name','text','','required autocomplete="name" placeholder="Your full name"')}
   ${field('Phone (+267)','phone','tel','+267','required inputmode="tel" autocomplete="tel"')}
@@ -266,8 +269,9 @@ function vRegister(){const promo=S.config.promoEnabled;
   <input type="checkbox" name="agree" required aria-label="Agree to terms"></div>
   <button class="btn">Create an Account</button></form>
   <button class="btn secondary" data-action="nav" data-view="welcome">Back</button>
+  <p class="muted small">Pula Finance (operated by Zaka Company Limited) · Republic of Botswana · ${emailLink()}</p>
   <p class="muted small">Your identity will be shown as Unverified until identity verification is completed.</p>`;}
-function vLogin(){if(!S.user)return `${logo()}<h1>Login</h1><p class="muted">No Zaka account on this device yet.</p>
+function vLogin(){if(!S.user)return `${logo()}<h1>Login</h1><p class="muted">No Pula Finance account on this device yet.</p>
   <button class="btn" data-action="nav" data-view="register">Create an Account</button>
   <button class="btn secondary" data-action="nav" data-view="welcome">Back to home</button>`;
   return `${logo()}<h1>Welcome back, ${esc(S.user.name.split(' ')[0])}</h1>
@@ -326,10 +330,11 @@ function vHome(){const u=S.user,latest=S.loans[0];
   <button class="btn" data-action="nav" data-view="loanApply">Apply for a Loan</button></div>
   ${photoCard('market','Grow your business','Loans, savings and financial education for Botswana entrepreneurs.')}
   <div class="row"><button class="btn secondary" data-action="nav" data-view="education">Financial education</button>
-  <button class="btn secondary" data-action="nav" data-view="about">About Zaka</button></div>
+  <button class="btn secondary" data-action="nav" data-view="about">About Pula Finance</button></div>
   <div class="card"><h3>Recent activity</h3>
   ${S.transactions.slice(0,4).map(txRow).join('')||'<div class="empty"><span class="big">🧾</span>No transactions found</div>'}
-  <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>`;}
+  <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>
+  <p class="muted small" style="text-align:center">${companyLine()}<br>Licensing status has not been independently verified.</p>`;}
 function vWallet(){const b=L.walletBreakdown(S.transactions);const rows=[
   ['Available verified balance',S.wallet],['Joining Reward (credited)',b.joiningReward],
   ['Deposits (verified)',b.deposits],['Withdrawals (completed)',b.withdrawals],
@@ -347,7 +352,7 @@ function vDeposit(){if(!depositDraft)depositDraft={reference:L.reference('ZK-DEP
   const n=receivingNumber(),test=L.isTestDestination(n);
   return `<h1>Add Money — Deposit</h1>
   <div class="paybox"><div class="orange-brand"><div class="orange-mark">O</div>
-  <div><strong>Orange Money deposit</strong><div class="muted small">Zaka receiving number</div></div></div>
+  <div><strong>Orange Money deposit</strong><div class="muted small">Pula Finance receiving number · Orange Money is a third-party payment service; no official partnership or affiliation is claimed</div></div></div>
   <div class="recipient">${esc(n)}</div>
   ${test?`<p style="text-align:center"><span class="pill warn">Test destination</span></p>`:''}
   ${receivingWarning()}
@@ -387,7 +392,7 @@ function reviewWithdraw(amount){const reg=registeredOrange();
 /* ---------- Transfer / payments ---------- */
 function vTransfer(){
   if(!S.permissionsSeen)return `<h1>Permissions</h1><div class="card"><h3>Contacts & notifications</h3>
-  <p class="muted">Zaka does not access your real contacts in this version. Permission choices are stored only on this device, and notifications appear in-app.</p>
+  <p class="muted">Pula Finance does not access your real contacts in this version. Permission choices are stored only on this device, and notifications appear in-app.</p>
   <div class="switch"><span>Contacts</span><input type="checkbox" id="permContacts"></div>
   <div class="switch"><span>Notifications</span><input type="checkbox" id="permNotif" checked></div>
   <button class="btn" data-action="perm-continue">Continue</button>
@@ -419,6 +424,7 @@ function loanRow(l){const b=L.feeBreakdown(l.amount,l.feePercent);
   <button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(l.id)}">Status</button></span></div>`;}
 function vLoans(){const prev=S.loans[0];
   return `<h1>Loans</h1>${photoCard('farming','Finance your next season','Agriculture, business and education loans with fees shown up front.')}<p class="muted">Apply, then track your application through Submitted, Under Review, Approved or Rejected. Approval is never guaranteed.</p>
+  <p class="muted small">${companyLine()}</p>
   <div class="card wallet"><span class="muted">Outstanding loan balance</span><h1>${L.formatBWP(S.loanBalance)}</h1>
   <p>Fee: <strong>${S.config.feePercent}%</strong> of the requested amount, shown before you submit and <strong>not collected</strong> in the app.</p>
   <button class="btn" data-action="nav" data-view="loanApply">${prev?'Apply Again':'Apply for a Loan'}</button></div>
@@ -460,7 +466,7 @@ function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
    ${loanField('Employment duration','duration','text',d.duration||'','e.g. 2 years')}
    ${loanField('Source of income','incomeSource','text',d.incomeSource||'')}`;
   else if(loanStep===4)body=`<h2>Orange Money details</h2>
-   <div class="info">The Orange Money number where an approved loan would be paid, subject to verification. Zaka does not check this account in the app.</div>
+   <div class="info">The Orange Money number where an approved loan would be paid, subject to verification. Pula Finance does not check this account in the app.</div>
    ${loanField('Orange Money phone number','mmNumber','tel',d.mmNumber??u.orangeNumber??u.phone,'','inputmode="tel"')}
    ${loanField('Account holder name','mmHolder','text',d.mmHolder??u.orangeHolder??u.name)}`;
   else if(loanStep===5)body=`<h2>Loan amount & repayment period</h2>
@@ -500,7 +506,7 @@ function vLoanFee(){const l=currentLoan();
   <div class="listitem"><span class="muted">Fee status</span><span class="pill warn">Not collected</span></div>
   <div class="listitem"><span class="muted">Application status</span>${statusPill(l.status)}</div></div>
   <div class="paybox"><div class="orange-brand"><div class="orange-mark">O</div>
-  <div><strong>Orange Money</strong><div class="muted small">Zaka receiving number</div></div></div>
+  <div><strong>Orange Money</strong><div class="muted small">Pula Finance receiving number · Orange Money is a third-party payment service; no official partnership or affiliation is claimed</div></div></div>
   <div class="recipient">${esc(n)}</div>
   ${test?`<p style="text-align:center"><span class="pill warn">Test destination</span></p>`:''}
   ${receivingWarning()}
@@ -552,7 +558,7 @@ function vInvest(){return `<h1>Savings & investments</h1>
   ${field('Monthly saving (P)','monthly','number','200')}${field('Months','months','number','12')}
   ${field('Assumed annual rate % (illustrative)','rate','number','5')}
   <button class="btn">Calculate</button></form><div id="calcOut"></div>
-  <p class="muted small">Disclaimer: projections are hypothetical and not guaranteed. Zaka does not invest your money through this calculator.</p></div>
+  <p class="muted small">Disclaimer: projections are hypothetical and not guaranteed. Pula Finance does not invest your money through this calculator.</p></div>
   <div class="card"><h2>History</h2>
   ${S.transactions.filter(t=>t.category==='Savings').map(txRow).join('')||'<p class="muted">No transactions found</p>'}</div>`;}
 function vRewards(){if(!S.rewards.code){S.rewards.code='ZK-'+initials(S.user.name)+'-'+Math.random().toString(36).slice(2,7).toUpperCase();save();}
@@ -575,7 +581,7 @@ function vRewards(){if(!S.rewards.code){S.rewards.code='ZK-'+initials(S.user.nam
 /* ---------- Profile / accounts / transactions / notifications ---------- */
 function vProfile(){const u=S.user;
   return `<div class="header"><div class="row"><div class="avatar">${esc(initials(u.name))}</div>
-  <div><h2>${esc(u.name)}</h2><div class="muted">@${esc(u.username||'zaka.user')} · <span class="pill warn">Identity Unverified</span></div></div></div></div>
+  <div><h2>${esc(u.name)}</h2><div class="muted">@${esc(u.username||'pula.finance')} · <span class="pill warn">Identity Unverified</span></div></div></div></div>
   <div class="card">
   <div class="listitem"><span>Date of birth</span><span>${esc(u.dob||'Not provided')}</span></div>
   <div class="listitem"><span>Omang</span><span>${esc(L.mask(u.omang||''))}</span></div>
@@ -584,7 +590,7 @@ function vProfile(){const u=S.user;
   <div class="listitem"><span>Registered Orange Money</span><span>${registeredOrange()?esc(L.maskPhone(registeredOrange().number)):'Not set'}</span></div>
   <div class="listitem"><span>Identity status</span>${statusPill('Unverified')}</div></div>
   <div class="card"><button class="btn secondary" data-action="edit-profile">👤 Profile</button>
-  ${[['accounts','🏦 Financial Accounts'],['transfer','⇄ Transfer'],['investments','↗ Savings & Investments'],['rewards','★ Rewards'],['education','🎓 Financial Education'],['about','ℹ About Zaka'],['help','❓ Help'],['settings','⚙ App Settings']]
+  ${[['accounts','🏦 Financial Accounts'],['transfer','⇄ Transfer'],['investments','↗ Savings & Investments'],['rewards','★ Rewards'],['education','🎓 Financial Education'],['about','ℹ About Pula Finance'],['help','❓ Help'],['settings','⚙ App Settings']]
     .map(([v,t])=>`<button class="btn secondary" data-action="nav" data-view="${v}">${t}</button>`).join('')}
   <button class="btn navy" data-action="lock">Close and Lock</button>
   <button class="btn danger" data-action="logout">Logout</button></div>`;}
@@ -616,8 +622,8 @@ function vAccounts(){const reg=registeredOrange();
   :'<p class="muted">No favourites yet. Favourites appear in Transfer.</p>'}
   <form id="favForm">${field('Favourite name','name','text','','required')}
   ${field('Number (+267)','number','tel','+267','required')}<button class="btn">Add favourite</button></form></div>
-  <div class="card"><h2>Zaka bank account</h2>
-  <div class="notice"><strong>Not available.</strong> Zaka does not offer a bank account in this app, and its licensing status has not been verified. Your wallet balance is a Zaka account balance, not a bank deposit.</div></div>`;}
+  <div class="card"><h2>Bank account</h2>
+  <div class="notice"><strong>Not available.</strong> Pula Finance does not offer a bank account in this app, and its licensing status has not been independently verified. Your wallet balance is a Pula Finance account balance, not a bank deposit.</div></div>`;}
 function vTx(){const cats=['All',...L.TX_CATEGORIES];
   return `<h1>Transactions</h1><p class="muted">Your recorded requests and verified movements, with references. Pending items have not moved money yet.</p>
   <div class="card"><label>Search<input id="txSearch" placeholder="Search type, reference, description"></label>
@@ -645,11 +651,12 @@ function vHelp(){return `<h1>Help</h1>
      ['Savings & investments','Projections are illustrative only. Returns are not guaranteed.'],
      ['Security','Your password and PIN are stored as salted hashes on this device until server authentication is deployed. Never share them, and never reuse a banking PIN here.']]
     .map(([q,a])=>`<details><summary>${q}</summary><p class="muted">${a}</p></details>`).join('')}
+  <div class="card"><h2>Contact Pula Finance</h2><p class="muted">Pula Finance (operated by Zaka Company Limited) · Republic of Botswana<br>Official contact email: ${emailLink()}</p></div>
   <div class="card"><h2>Legal & policies</h2><p>${legalLinks()}</p>${licensingDisclosure()}</div>
   <div class="card"><h2>Customer care — support</h2>
   <p class="muted small">Messages are recorded here and answered in this thread when support replies. No reply is generated automatically. Include your reference (ZK-…) where relevant, and never share your password or PIN.</p>
   <div>${S.support.length?S.support.map(m=>`<div class="listitem"><div>
-  <strong>${m.from==='admin'?'Zaka Support':'You'}</strong><div class="muted">${esc(m.text)}</div>
+  <strong>${m.from==='admin'?'Pula Finance Support':'You'}</strong><div class="muted">${esc(m.text)}</div>
   <div class="muted small">${new Date(m.date).toLocaleString()}</div></div></div>`).join('')
   :'<p class="muted">No messages yet.</p>'}</div>
   <form id="supportForm">${field('Message','text','text','','required placeholder="How can we help?"')}
@@ -692,15 +699,15 @@ function vEducation(){return `${header? '' : ''}<h1>Financial education</h1>
  </div>
  <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'home':'welcome'}">Back</button>`;}
 function vAbout(){return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a></div></nav>
- <h1>About Zaka</h1><div class="flag-stripe" aria-hidden="true"></div>
+ <h1>About Pula Finance</h1><div class="flag-stripe" aria-hidden="true"></div>
  ${photoCard('flag','Proudly Botswana','Built for Botswana citizens, in Botswana Pula (BWP).')}
  <div class="card"><h2>Our mission</h2><p class="muted">To make everyday financial services simple, transparent and accessible for people across Botswana — from Gaborone to rural farming communities — with every fee shown up front.</p>
  <h2>Our vision</h2><p class="muted">A Botswana where financial inclusion supports agriculture, education, entrepreneurship and family goals, without hidden costs or misleading claims.</p>
  <h2>Financial inclusion</h2><p class="muted">Clear language, mobile-first design for Android phones, and honest status tracking: requests stay Pending Verification until checked, and every request is tracked honestly.</p></div>
  ${photoCard('cattle','Supporting rural livelihoods','Cattle and agriculture remain at the heart of many Botswana households.')}
- <div class="card"><h2>Contact & policies</h2><p class="muted">Contact: [TO BE COMPLETED — verified details]</p>
+ <div class="card"><h2>Contact & policies</h2><p class="muted"><strong>Pula Finance (operated by Zaka Company Limited)</strong><br>Jurisdiction: Republic of Botswana<br>Official contact email: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a><br>Your Money. Your Opportunities.</p>
  <p>${legalLinks()}</p>
- <p class="muted small">Zaka does not claim to be a licensed financial institution. Licensing status has not been verified — see the disclosure in our terms. Photography credits: see IMAGE-CREDITS.md in the project repository.</p>
+ <p class="muted small">Pula Finance does not claim to be a licensed financial institution. Licensing status has not been independently verified and no licence details are stated here — see the disclosure in our terms. Pula Finance does not claim an official partnership or affiliation with Orange Money. Photography credits: see IMAGE-CREDITS.md in the project repository.</p>
  <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'profile':'welcome'}">Back</button></div>`;}
 
 /* ---------- Forms & actions ---------- */
@@ -740,7 +747,7 @@ function bindForms(){
     const reward=L.grantJoiningReward(w,S.config.promoAmount,S.config.promoEnabled===true);
     if(reward.granted){S.user.joiningRewardGranted=true;
       notify('Joining reward credited',`${L.formatBWP(S.config.promoAmount)} joining reward credited under the current promotion.`);}
-    notify('Welcome to Zaka','Your account is open with a verified balance of '+L.formatBWP(S.wallet)+'. Identity: Unverified.');
+    notify('Welcome to Pula Finance','Your account is open with a verified balance of '+L.formatBWP(S.wallet)+'. Identity: Unverified.');
     save();toast('Account created — balance '+L.formatBWP(S.wallet));
     if(pendingIntent==='loanApply'){pendingIntent=null;loanStep=1;go('loanApply');}else go('home');});
 
@@ -748,7 +755,7 @@ function bindForms(){
     const pin=[d.p0,d.p1,d.p2,d.p3].join(''),parsed=L.parsePinHash(S.pin);
     if(!parsed)return toast('No PIN set on this device');
     if(await hashSecret(pin,parsed.salt)!==parsed.hash)return toast('Incorrect PIN');
-    S.locked=false;save();toast('Welcome back to Zaka');
+    S.locked=false;save();toast('Welcome back to Pula Finance');
     if(pendingIntent==='loanApply'){pendingIntent=null;loanStep=1;go('loanApply');}else go('home');});
 
   on('#forgotForm',async e=>{e.preventDefault();const d=formData(e.target);
@@ -979,7 +986,7 @@ document.addEventListener('click',async e=>{
   else if(a==='statement'){
     const rows=[['Reference','Date','Type','Category','Amount (P)','Status','Description'],
       ...S.transactions.map(t=>[t.id,t.date,t.type,t.category,t.amount,t.status,t.desc])];
-    const csv='Zaka statement — pending items have not moved money\n'+
+    const csv='Pula Finance statement — pending items have not moved money\n'+
       rows.map(r=>r.map(x=>`"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');
     const aEl=document.createElement('a');
     aEl.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));

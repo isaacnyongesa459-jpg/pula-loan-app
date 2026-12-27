@@ -1,5 +1,5 @@
 'use strict';
-/* Zaka Admin — Your Money. Your Opportunities.
+/* Pula Finance Admin — Your Money. Your Opportunities.
    Local admin for this device until server role-based admin authentication
    is deployed. This is where pending items become real: verifying a
    deposit credits the balance, processing a withdrawal deducts it, and
@@ -25,7 +25,7 @@ function normaliseState(x){
   for(const k of['transactions','loans','notifications','support','dataRequests','goals'])
     if(!Array.isArray(out[k]))out[k]=[];
   if(!out.rewards||typeof out.rewards!=='object')out.rewards=d.rewards;
-  // Normalise any pre-Zaka record labels carried over by the migration.
+  // Normalise any earlier record labels carried over by the migration.
   out.transactions.forEach(t=>{
     const c=String(t.category||'');
     if(/deposit/i.test(c))t.category='Deposits';
@@ -74,11 +74,11 @@ function txRowAdmin(t,actions){
 
 function render(){S=load();const app=$('#app');
   if(!entered){
-    app.innerHTML=`<div class="card wallet"><div class="logo"><div class="logo-mark">Z</div>
-    <div><strong style="color:#fff">Zaka Admin</strong><div class="small muted">Your Money. Your Opportunities.</div></div></div>
-    <h1>Admin access</h1><p class="small">Review users and loans, verify payments, process withdrawals, and configure the receiving number, fees and promotions.</p></div>
+    app.innerHTML=`<div class="card wallet"><div class="logo"><div class="logo-mark">P</div>
+    <div><strong style="color:#fff">Pula Finance Admin</strong><div class="small muted">Your Money. Your Opportunities.</div></div></div>
+    <p class="small muted">Pula Finance (operated by Zaka Company Limited) · Republic of Botswana · <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></p><h1>Admin access</h1><p class="small">Review users and loans, verify payments, process withdrawals, and configure the receiving number, fees and promotions.</p></div>
     <div class="notice">This local admin works on the account data stored in this browser and has no server login yet. Server role-based admin authentication must be in place before public launch — do not treat this screen as production access control. Verifying and processing here do change the local balance, exactly as recorded.</div>
-    <button class="btn" id="enter">Enter Zaka admin</button>
+    <button class="btn" id="enter">Enter Pula Finance admin</button>
     <a class="btn secondary" href="index.html">Back to customer app</a>`;
     $('#enter').onclick=()=>{entered=true;sessionStorage.setItem('zaka_admin','1');render();};
     return;
@@ -109,8 +109,8 @@ function render(){S=load();const app=$('#app');
     ['Transactions',S.transactions.length,'All records'],
     ['Receiving number',S.config.orangeReceivingNumber,testDest?'Test destination — do not send real money':'Configured receiving number'],
   ];
-  app.innerHTML=`<div class="header"><div class="logo"><div class="logo-mark">Z</div>
-  <div><strong>Zaka Admin</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>
+  app.innerHTML=`<div class="header"><div class="logo"><div class="logo-mark">P</div>
+  <div><strong>Pula Finance Admin</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>
   <span><a class="btn smallbtn secondary" href="index.html">Customer app</a>
   <button class="btn smallbtn danger" id="exit">Exit admin</button></span></div>
 
@@ -165,14 +165,14 @@ function render(){S=load();const app=$('#app');
 
   <div class="card">${sectionHead('Support inbox','Customer messages. Replies appear in the customer app thread.')}
   <div>${S.support.length?S.support.map(m=>`<div class="listitem"><div>
-  <strong>${m.from==='admin'?'Zaka Support':'Customer'}</strong><div class="muted">${esc(m.text)}</div>
+  <strong>${m.from==='admin'?'Pula Finance Support':'Customer'}</strong><div class="muted">${esc(m.text)}</div>
   <div class="muted small">${esc(fmtDate(m.date))}</div></div></div>`).join('')
   :'<p class="muted">No support messages.</p>'}</div>
-  <form id="replyForm"><label>Reply as Zaka Support<input name="text" required placeholder="Support reply"></label>
+  <form id="replyForm"><label>Reply as Pula Finance Support<input name="text" required placeholder="Support reply"></label>
   <button class="btn">Send reply</button></form></div>
 
   <div class="card">${sectionHead('Broadcast notification','Sends an in-app notification to the customer on this device.')}
-  <form id="broadcastForm"><label>Title<input name="title" required value="Zaka update"></label>
+  <form id="broadcastForm"><label>Title<input name="title" required value="Pula Finance update"></label>
   <label>Message<input name="body" required placeholder="Announcement"></label>
   <button class="btn">Send notification</button></form></div>
 

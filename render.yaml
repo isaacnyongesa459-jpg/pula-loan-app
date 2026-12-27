@@ -1,7 +1,7 @@
-# Zaka — "Your Money. Your Opportunities." — Render Blueprint.
+# Pula Finance — "Your Money. Your Opportunities." — Render Blueprint.
 # Manual-verification money movement: deposits credit only after admin
 # verification, withdrawals deduct only when an admin processes them,
-# and loan-fee collection is disabled. Licensing is not verified; see
+# and loan-fee collection is disabled. Licensing status has not been independently verified; see
 # the legal disclosure in README.md before operating with real funds.
 #
 # After creating the Blueprint, set CORS_ORIGIN (exact frontend origin),

@@ -1,8 +1,8 @@
 'use strict';
 /**
- * PaymentService abstraction for Zaka.
+ * PaymentService abstraction for Pula Finance.
  *
- * Money in/out of Zaka is manual-verification based:
+ * Money in/out of Pula Finance is manual-verification based:
  *  - Deposits: the user pays the admin-configured Orange Money receiving
  *    number and submits a deposit request. It stays PENDING_VERIFICATION
  *    and credits nothing until an admin verifies receipt of real funds.

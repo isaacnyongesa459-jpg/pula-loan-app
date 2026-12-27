@@ -1,4 +1,4 @@
-// Zaka — "Your Money. Your Opportunities."
+// Pula Finance — "Your Money. Your Opportunities."
 // Wallet ledger with manual-verification money movement:
 //  - deposits are PaymentRequests in PENDING_VERIFICATION and credit
 //    nothing until an admin verifies receipt of real funds;

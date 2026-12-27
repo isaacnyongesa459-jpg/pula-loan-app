@@ -1,7 +1,7 @@
 {
-  "name": "Zaka — Your Money. Your Opportunities.",
-  "short_name": "Zaka",
-  "description": "Zaka: loans, wallet, transfers and savings goals in Botswana. Your Money. Your Opportunities.",
+  "name": "Pula Finance — Your Money. Your Opportunities.",
+  "short_name": "Pula Finance",
+  "description": "Pula Finance: loans, wallet, transfers and savings goals in Botswana. Your Money. Your Opportunities.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

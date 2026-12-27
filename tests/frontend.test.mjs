@@ -15,19 +15,23 @@ test('required frontend files exist', () => {
     assert.ok(fs.existsSync(path.join(root, f)), f);
 });
 
-test('Zaka branding everywhere, no old brand', () => {
+test('Pula Finance branding and company details everywhere', () => {
   for (const f of FRONTEND) {
-    assert.doesNotMatch(read(f), /Pula Finance/, f);
     assert.doesNotMatch(read(f), /demo mode|simulated financial/i, f);
   }
-  assert.match(read('index.html'), /Zaka/);
+  assert.match(read('index.html'), /Pula Finance/);
+  const app = read('assets/js/app.js');
+  for (const s of ['Pula Finance (operated by Zaka Company Limited)',
+    'Republic of Botswana', 'zakapulacompany2345@go.ke',
+    'mailto:${COMPANY.email}', 'Your Money. Your Opportunities.'])
+    assert.ok(app.includes(s), s);
   assert.match(read('assets/js/app.js'), /Your Money\. Your Opportunities\./);
   assert.match(read('assets/js/logic.js'), /root\.ZakaLogic/);
-  assert.match(read('icons/icon.svg'), />Z</);
+  assert.match(read('icons/icon.svg'), />P</);
   const manifest = JSON.parse(read('manifest.webmanifest'));
-  assert.equal(manifest.short_name, 'Zaka');
+  assert.equal(manifest.short_name, 'Pula Finance');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v3/);
+  assert.match(read('service-worker.js'), /pula-finance-v4/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -38,7 +42,7 @@ test('no demo labels, safeguards retained', () => {
   // Truthful exceptions that must stay: test destination + licensing disclosure.
   assert.match(read('assets/js/app.js'), /test destination/i);
   assert.match(read('assets/js/app.js'), /Do not send real money to this test number/);
-  assert.match(read('assets/js/app.js'), /licensing status[^\n]*not been verified/i);
+  assert.match(read('assets/js/app.js'), /licensing status[^\n]*not been independently verified/i);
 });
 
 test('storage migration legacy keys -> zaka_v1, references ZK', () => {
@@ -65,19 +69,22 @@ test('design: Botswana blue, dark+light, fixed bottom nav, photos', () => {
 test('homepage: hero, CTAs, how it works, services, security, FAQ, footer', () => {
   const app = read('assets/js/app.js');
   for (const s of ['Financial Opportunities Made Simple.', 'Apply for a Loan',
-    'Create an Account', 'How Zaka Works', 'Services', 'Security & privacy',
+    'Create an Account', 'How Pula Finance Works', 'Services', 'Security & privacy',
     'Frequently asked questions', 'Your Money. Your Opportunities.'])
     assert.ok(app.includes(s), s);
   // No invented stats/testimonials
   assert.doesNotMatch(app, /testimonial|trusted by|[\d,]+\+ (users|customers|members)/i);
 });
 
-test('legal pages present with placeholders and no licensed/insured claims', () => {
+test('legal pages present with company details, no placeholders or licensed/insured claims', () => {
   const app = read('assets/js/app.js');
   for (const s of ['Terms and Conditions', 'Privacy Policy', 'Loan Agreement',
     'Fees and Charges', 'Withdrawal Policy', 'Deposit Policy',
-    'Customer Support Policy', '[TO BE COMPLETED'])
+    'Customer Support Policy', 'Zaka Company Limited', 'Republic of Botswana',
+    'zakapulacompany2345@go.ke', 'not been independently verified',
+    'no official partnership or affiliation'])
     assert.ok(app.includes(s), s);
+  assert.doesNotMatch(app, /\[TO BE COMPLETED/);
   assert.doesNotMatch(app, /fully licensed|licensed (bank|lender)|insured deposits|FSCS|FDIC/i);
 });
 
@@ -207,7 +214,7 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   const app = read('assets/js/app.js'), css = read('assets/css/app.css');
   for (const s of ["'home','⌂','Home'", "'loans','▣','Loans'", "'wallet','◉','Wallet'",
     "'transactions','🧾','Transactions'", "'profile','👤','Profile'",
-    'Financial education', 'About Zaka', 'data-action="theme"',
+    'Financial education', 'About Pula Finance', 'data-action="theme"',
     'assets/images/gaborone.webp', 'loading="lazy"', 'IMAGE-CREDITS.md'])
     assert.ok(app.includes(s), s);
   assert.match(css, /html\[data-theme="dark"\]/);

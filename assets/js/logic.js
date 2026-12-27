@@ -1,4 +1,4 @@
-/* Zaka — Your Money. Your Opportunities.
+/* Pula Finance — Your Money. Your Opportunities.
    Pure logic shared by the customer app and admin.
    Truthful local-mode rules: nothing credits or debits a balance on a
    customer action alone. Deposits and other payments stay

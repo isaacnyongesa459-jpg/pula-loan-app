@@ -1,9 +1,9 @@
 'use strict';
 /**
- * Zaka backend — "Your Money. Your Opportunities."
+ * Pula Finance backend — "Your Money. Your Opportunities."
  * Manual-verification money movement: deposits credit only after admin
  * verification, withdrawals deduct only when an admin processes them,
- * and loan-fee collection is disabled. Licensing is not verified; see
+ * and loan-fee collection is disabled. Licensing status has not been independently verified; see
  * the legal disclosure in the README.
  *
  * Boots and answers /health even when DATABASE_URL is missing (data
@@ -20,7 +20,7 @@ const payments = new PaymentService();
 
 function healthBody() {
   return {
-    status: 'ok', service: 'zaka-backend', brand: ZAKA.brand, tagline: ZAKA.tagline,
+    status: 'ok', service: 'zaka-backend', brand: ZAKA.brand, operator: ZAKA.operator, jurisdiction: ZAKA.jurisdiction, contactEmail: ZAKA.contactEmail, tagline: ZAKA.tagline,
     currency: ZAKA.currency, database: databaseStatus(), payments: payments.describe(),
     feeCollectionEnabled: false, licensingStatus: ZAKA.licensingStatus,
     message: 'Deposits credit only after admin verification; withdrawals deduct only when an admin processes them.',
@@ -83,11 +83,11 @@ function start() {
     }
     if (err && err.code === 'P2002') return res.status(409).json({ error: 'CONFLICT', message: 'That record already exists.' });
     console.error('[zaka] unhandled error:', err && err.message);
-    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Something went wrong in the Zaka API.' });
+    return res.status(500).json({ error: 'INTERNAL_ERROR', message: 'Something went wrong in the Pula Finance API.' });
   });
 
   return app.listen(PORT, () => {
-    console.log(`[zaka] Zaka backend on :${PORT} (database: ${databaseStatus()})`);
+    console.log(`[zaka] Pula Finance backend on :${PORT} (database: ${databaseStatus()})`);
     if (databaseStatus() !== 'configured') {
       console.log('[zaka] DATABASE_URL not configured: /health and /api/config respond, data endpoints return 503.');
     }

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Pure logic for Zaka — "Your Money. Your Opportunities."
+ * Pure logic for Pula Finance — "Your Money. Your Opportunities."
  * No database, no Express, no third-party dependencies: importable in
  * tests without node_modules installed.
  *
@@ -20,7 +20,10 @@
 const crypto = require('node:crypto');
 
 const ZAKA = Object.freeze({
-  brand: 'Zaka',
+  brand: 'Pula Finance',
+  operator: 'Pula Finance (operated by Zaka Company Limited)',
+  jurisdiction: 'Republic of Botswana',
+  contactEmail: 'zakapulacompany2345@go.ke',
   tagline: 'Your Money. Your Opportunities.',
   currency: 'BWP',
   defaultLoanFeePercent: 20, // calculated/displayed only, admin-configurable
@@ -224,7 +227,7 @@ function validateWithdrawalRequest({ amount, balance, min = ZAKA.minWithdrawalBw
   return { ok: true, amount: roundMoney(amt), status: PAYMENT_STATUS.PENDING_PROCESSING, deducted: false };
 }
 
-/** Internal Zaka-to-Zaka transfer validation. The route performs the
+/** Internal Pula Finance-to-Pula Finance transfer validation. The route performs the
  *  atomic conditional debit + credit; success is reported only after
  *  that ledger transaction commits. External sends are not handled here. */
 function validateTransfer({ amount, balance, recipientPhone, limit = ZAKA.walletTransferLimitBwp } = {}) {

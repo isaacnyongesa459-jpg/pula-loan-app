@@ -1,6 +1,8 @@
-# Zaka — Backend API
+# Pula Finance — Backend API
 
-**Zaka — Your Money. Your Opportunities.**
+**Pula Finance — Your Money. Your Opportunities.**
+
+Pula Finance (operated by Zaka Company Limited) · Jurisdiction: Republic of Botswana · Official contact email: [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)
 
 Money movement is manual-verification based and never reports a success
 that did not happen:
@@ -65,7 +67,7 @@ returns an honest **503** `DATABASE_NOT_CONFIGURED`.
 | GET | `/api/wallet/deposits` | user | Own deposit requests and their statuses. |
 | POST | `/api/wallet/withdraw` | user | `{amount, pin?, idempotencyKey?}` → 201 `PENDING_PROCESSING`, `deducted:false`. Minimum P200 (422 `BELOW_MINIMUM_WITHDRAWAL`), registered payout number required, balance checked at request time but **not reserved**. |
 | GET | `/api/wallet/withdrawals` | user | Own withdrawal requests and their statuses. |
-| POST | `/api/wallet/transfer` | user | `{recipientPhone, amount, pin, narration?, idempotencyKey?}` internal Zaka-to-Zaka transfer. Atomic conditional debit + credit; success only after commit. 404 unknown recipient, 422 insufficient balance / over limit. |
+| POST | `/api/wallet/transfer` | user | `{recipientPhone, amount, pin, narration?, idempotencyKey?}` internal Pula Finance-to-Pula Finance transfer. Atomic conditional debit + credit; success only after commit. 404 unknown recipient, 422 insufficient balance / over limit. |
 | POST | `/api/wallet/orange-money/send` | user | Always 503 `PROVIDER_NOT_CONFIGURED` until a real provider with merchant credentials exists. `sent:false`, `deducted:false`. |
 
 Idempotency: repeating a deposit/withdrawal/transfer/repayment with the
@@ -184,16 +186,22 @@ First-run checklist after deploy:
    withdrawal of at least P200 and confirm the balance changes only at
    processing.
 
-## Legal / licensing disclosure — to be completed
+## Legal / licensing disclosure
 
-> **Operator:** [TO BE COMPLETED — legal name, registration number,
-> registered address]
-> **Jurisdiction:** [TO BE COMPLETED]
-> **Licensing status: NOT VERIFIED.** Zaka does not claim to be a
-> licensed bank, lender, e-money issuer or payment service provider, and
-> wallet balances are not claimed to be insured or deposit-protected.
-> No licence, authorisation or Orange Money partnership may be
-> represented to users until actually obtained and recorded here.
+> **Brand:** Pula Finance
+> **Operator:** Pula Finance (operated by Zaka Company Limited)
+> **Jurisdiction:** Republic of Botswana
+> **Official contact email:** [zakapulacompany2345@go.ke](mailto:zakapulacompany2345@go.ke)
+> **Licensing status: NOT INDEPENDENTLY VERIFIED.** No licensing
+> documents were supplied for verification in this update, and no licence
+> number, licensing authority or approval date is stated. Company
+> operation by Zaka Company Limited must not be confused with a financial
+> services licence. Pula Finance does not claim to be a licensed bank,
+> lender, e-money issuer or payment service provider, and wallet balances
+> are not claimed to be insured or deposit-protected. No licence,
+> authorisation or Orange Money partnership may be represented to users
+> unless independently verified through the relevant official authority
+> and recorded here with the confirmed details.
 
 Before operating with real customer funds the operator must confirm with
 qualified local counsel and the relevant regulators what authorisations
