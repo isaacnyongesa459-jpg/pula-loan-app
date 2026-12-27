@@ -57,7 +57,7 @@ pula-loan-app/
 | `DATABASE_URL` | PostgreSQL connection string (Render provides it). Unset ⇒ `/health` works, data APIs return honest 503. |
 | `JWT_SECRET` | Long random secret signing auth tokens (Render can generate it). |
 | `CORS_ORIGIN` | Exact frontend origin(s), comma-separated, e.g. `https://<user>.github.io`. Unset allows any origin (sandbox demo only). |
-| `SANDBOX_STARTING_BALANCE_BWP` | Simulated starting wallet balance on registration (default 1000). |
+| Welcome bonus | New accounts get a one-time **P100 DEMO BWP Welcome Bonus** (admin-configurable via `welcome_bonus_bwp` AppConfig / admin wallet config). Fictional, no cash value. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD_HASH` | Bootstrap super-admin. Hash is scrypt — generate with `node -e "console.log(require('./src/lib').hashSecret('YOUR-PASSWORD'))"` from `backend/`. Never a plain-text password. |
 | `PORT` | Set by Render automatically (local default 4000). |
 
@@ -74,3 +74,26 @@ npm test                    # fee calc, PIN hash/verify, tokens, simulated payme
 
 The test suite covers pure logic only and passes without a database.
 Full API reference: [backend/docs/API.md](backend/docs/API.md).
+
+## Demo wallet (DEMO BWP — no cash value)
+
+- **Welcome Bonus:** every new registration is credited **P100.00 DEMO BWP**
+  once, with a notification and a `Welcome Bonus` transaction. Admin can
+  change the amount for future registrations.
+- **Demo deposits:** Add Money shows the fictional recipient `00000000`
+  with a unique DEMO reference; confirming only credits simulated DEMO BWP.
+  No Orange Money transaction occurs — never send real money.
+- **Loan fee simulation:** the admin-configurable fee (default 20%) can be
+  simulated as paid from the DEMO wallet balance; insufficient balance
+  prompts a demo deposit. It is not a real payment or an approval condition.
+- **Demo withdrawals:** minimum **P200**, registered Orange Money number
+  only (masked, PIN required to change it), status
+  `Demo Withdrawal Completed`. Not redeemable for cash; no money is sent.
+- **Accounting:** the backend is the authority when deployed — atomic
+  conditional debits (no negative balances), immutable transaction ledger,
+  idempotency keys, and a once-only welcome-bonus guard. The static
+  GitHub Pages frontend mirrors this in `localStorage` for the sandbox;
+  **localStorage can be edited by the device owner and is not secure
+  storage or proof of balance** — never treat it as real-money accounting.
+- Transaction categories: Welcome Bonus, Demo Deposits, Demo Withdrawals,
+  Loan Fee Simulations, Loan Disbursement Simulations, Transfers, Rewards.

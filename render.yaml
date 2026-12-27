@@ -21,8 +21,6 @@ services:
           property: connectionString
       - key: JWT_SECRET
         generateValue: true
-      - key: SANDBOX_STARTING_BALANCE_BWP
-        value: "1000"
       - key: CORS_ORIGIN
         sync: false # set to the exact frontend origin, e.g. https://<user>.github.io
       - key: ADMIN_EMAIL

@@ -71,5 +71,51 @@ test('loan multi-step + demo payment safety', () => {
     'does not guarantee']) assert.ok(app.includes(s), s);
   // the only recipient number on the demo payment screen is the fictional placeholder
   assert.ok(!/recipient[^<]{0,40}\+?267\d{8}/i.test(app));
-  assert.match(read('service-worker.js'), /pula-sandbox-v2/);
+  assert.match(read('service-worker.js'), /pula-sandbox-v3/);
+});
+
+test('demo wallet journey: bonus -> deposit -> loan fee -> withdrawal', () => {
+  const w = L.createDemoWallet();
+  const bonus = L.grantWelcomeBonus(w, 100);
+  assert.equal(bonus.balance, 100);
+  assert.equal(bonus.transaction.category, 'Welcome Bonus');
+  assert.equal(L.grantWelcomeBonus(w, 100).duplicate, true); // once only
+  assert.equal(w.balance, 100);
+  const dep = L.demoDeposit(w, 500, 'dep-1');
+  assert.equal(dep.balance, 600);
+  assert.equal(L.demoDeposit(w, 500, 'dep-1').duplicate, true); // idempotent
+  assert.equal(w.balance, 600);
+  const fee = L.feeBreakdown(1000, 20).fee; // P200
+  assert.equal(fee, 200);
+  const paid = L.payLoanFeeFromWallet(w, fee, 'fee-1');
+  assert.equal(paid.balance, 400);
+  assert.equal(paid.transaction.category, 'Loan Fee Simulations');
+  assert.equal(L.payLoanFeeFromWallet(w, 9999, 'fee-2').ok, false); // insufficient
+  assert.equal(w.balance, 400); // no negative / no partial debit
+  assert.equal(L.demoWithdraw(w, 199, 'wd-0').ok, false); // below P200 minimum
+  assert.equal(L.demoWithdraw(w, 401, 'wd-0b').ok, false); // exceeds balance
+  const wd = L.demoWithdraw(w, 200, 'wd-1');
+  assert.equal(wd.balance, 200);
+  assert.equal(wd.transaction.status, 'Demo Withdrawal Completed');
+  assert.equal(L.demoWithdraw(w, 200, 'wd-1').duplicate, true);
+  assert.equal(w.balance, 200);
+  const b = L.walletBreakdown(w.transactions);
+  assert.deepEqual([b.welcomeBonus, b.deposits, b.loanFees, b.withdrawals], [100, 500, 200, 200]);
+  assert.deepEqual(L.TX_CATEGORIES, ['Welcome Bonus','Demo Deposits','Demo Withdrawals',
+    'Loan Fee Simulations','Loan Disbursement Simulations','Transfers','Rewards']);
+});
+
+test('demo wallet UI safety copy', () => {
+  const app = read('assets/js/app.js'), admin = read('assets/js/admin.js');
+  for (const s of ['P100.00 Welcome Bonus','DEMO BWP','Confirm Demo Deposit','00000000',
+    'DEMO MODE: This is a fictional payment destination. Do not send real money. No actual Orange Money transaction will occur.',
+    'Minimum withdrawal amount','Demo Withdrawal Completed','Not redeemable for cash',
+    'No money will be sent to the registered phone number','Insufficient DEMO BWP balance',
+    'Pay from demo wallet','Registered Orange Money','Enter sandbox PIN to confirm',
+    'Welcome Bonus','Demo Deposits','Demo Withdrawals','Loan Fee Simulations'])
+    assert.ok(app.includes(s), s);
+  for (const s of ['Welcome bonuses (DEMO)','Demo deposits','Demo withdrawals',
+    'Welcome bonus (DEMO BWP','Minimum demo withdrawal','Demo wallet activity'])
+    assert.ok(admin.includes(s), s);
+  assert.match(read('service-worker.js'), /pula-sandbox-v3/);
 });

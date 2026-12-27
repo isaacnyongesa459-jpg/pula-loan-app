@@ -100,3 +100,32 @@ test('sandbox constants state the safety contract', () => {
   assert.equal(lib.SANDBOX.realPayments, false);
   assert.equal(lib.SANDBOX.defaultLoanFeePercent, 20);
 });
+
+test('demo wallet: welcome bonus, withdrawal validation, categories', () => {
+  assert.equal(lib.SANDBOX.welcomeBonusBwp, 100);
+  assert.equal(lib.SANDBOX.minDemoWithdrawalBwp, 200);
+  assert.equal(lib.SANDBOX.demoRecipientPlaceholder, '00000000');
+  assert.equal(lib.validateDemoWithdrawal({ amount: 199, balance: 1000 }).error, 'BELOW_MINIMUM_WITHDRAWAL');
+  assert.equal(lib.validateDemoWithdrawal({ amount: 500, balance: 400 }).error, 'INSUFFICIENT_SIMULATED_BALANCE');
+  assert.deepEqual(lib.validateDemoWithdrawal({ amount: 200, balance: 200 }),
+    { ok: true, amount: 200, simulated: true });
+  assert.equal(lib.categoryForTxType('WELCOME_BONUS'), 'Welcome Bonus');
+  assert.equal(lib.categoryForTxType('DEMO_DEPOSIT'), 'Demo Deposits');
+  assert.equal(lib.categoryForTxType('DEMO_WITHDRAWAL'), 'Demo Withdrawals');
+  assert.equal(lib.categoryForTxType('LOAN_FEE_SIMULATED'), 'Loan Fee Simulations');
+  assert.equal(lib.categoryForTxType('LOAN_DISBURSEMENT_SIMULATED'), 'Loan Disbursement Simulations');
+  assert.ok(lib.TRANSACTION_CATEGORIES.includes('Rewards'));
+});
+
+test('demo wallet journey arithmetic: P100 bonus, deposit, 20% fee, withdrawal', () => {
+  let balance = lib.SANDBOX.welcomeBonusBwp; // register -> P100
+  balance += 500; // demo deposit
+  const fee = lib.calculateLoan({ amount: 1000, feePercent: 20 }).fee;
+  assert.equal(fee, 200);
+  assert.ok(balance >= fee);
+  balance -= fee; // pay simulated fee from wallet
+  assert.equal(balance, 400);
+  assert.equal(lib.validateDemoWithdrawal({ amount: 200, balance }).ok, true);
+  balance -= 200;
+  assert.equal(balance, 200);
+});

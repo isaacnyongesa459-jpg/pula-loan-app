@@ -12,7 +12,10 @@ const SANDBOX = Object.freeze({
   realLending: false,
   realPayments: false,
   currency: 'BWP',
-  defaultLoanFeePercent: 20, // simulation only, admin-configurable, never collected upfront
+  defaultLoanFeePercent: 20, // simulation only, admin-configurable
+  welcomeBonusBwp: 100, // DEMO BWP, fictional, no cash value, once per account
+  minDemoWithdrawalBwp: 200,
+  demoRecipientPlaceholder: '00000000', // fictional, non-routable
   simulatedTransferLimitBwp: 10000,
 });
 
@@ -132,6 +135,31 @@ function decideSimulatedPayment({ amount, balance, recipientPhone, limit = SANDB
   return { ok: true, status: 'SIMULATED_SUCCESS', reason: null, simulated: true };
 }
 
+const TRANSACTION_CATEGORIES = Object.freeze([
+  'Welcome Bonus', 'Demo Deposits', 'Demo Withdrawals', 'Loan Fee Simulations',
+  'Loan Disbursement Simulations', 'Transfers', 'Rewards',
+]);
+const TX_TYPE_CATEGORY = Object.freeze({
+  WELCOME_BONUS: 'Welcome Bonus', DEMO_DEPOSIT: 'Demo Deposits',
+  SIMULATED_TOPUP: 'Demo Deposits', DEMO_WITHDRAWAL: 'Demo Withdrawals',
+  LOAN_FEE_SIMULATED: 'Loan Fee Simulations',
+  LOAN_DISBURSEMENT_SIMULATED: 'Loan Disbursement Simulations',
+  TRANSFER_OUT_SIMULATED: 'Transfers', TRANSFER_IN_SIMULATED: 'Transfers',
+  ORANGE_MONEY_SEND_SIMULATED: 'Transfers',
+});
+function categoryForTxType(type) { return TX_TYPE_CATEGORY[type] || 'Transfers'; }
+
+/** Validate a DEMO withdrawal. Simulated only; never redeemable for cash. */
+function validateDemoWithdrawal({ amount, balance, min = SANDBOX.minDemoWithdrawalBwp } = {}) {
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || amt <= 0) return { ok: false, error: 'INVALID_AMOUNT', simulated: true };
+  if (toCents(amt) < toCents(min)) return { ok: false, error: 'BELOW_MINIMUM_WITHDRAWAL', minBwp: min, simulated: true };
+  if (balance !== undefined && toCents(amt) > toCents(balance)) {
+    return { ok: false, error: 'INSUFFICIENT_SIMULATED_BALANCE', simulated: true };
+  }
+  return { ok: true, amount: roundMoney(amt), simulated: true };
+}
+
 function generateReferralCode(name = 'PULA') {
   const prefix = String(name).replace(/[^A-Za-z]/g, '').slice(0, 4).toUpperCase() || 'PULA';
   return `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -146,4 +174,5 @@ module.exports = {
   signToken, verifyToken, hashToken,
   normalizeBotswanaPhone, isValidBotswanaPhone,
   decideSimulatedPayment, generateReferralCode, generateReference,
+  TRANSACTION_CATEGORIES, categoryForTxType, validateDemoWithdrawal,
 };

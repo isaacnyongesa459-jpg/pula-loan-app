@@ -8,10 +8,10 @@ const L=window.PulaLogic, KEY='pula_sandbox_v1';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let entered=sessionStorage.getItem('pula_admin_demo')==='1', selectedLoan=null;
-function defaults(){return{user:null,wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],notifications:[],support:[],dataRequests:[],config:{feePercent:20,rewardAmount:50},suspended:false,rewards:{points:0,history:[]}};}
+function defaults(){return{user:null,wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],notifications:[],support:[],dataRequests:[],config:{feePercent:20,rewardAmount:50,welcomeBonus:100,withdrawalMin:200},suspended:false,rewards:{points:0,history:[]}};}
 function load(){try{const s=Object.assign(defaults(),JSON.parse(localStorage.getItem(KEY))||{});
   for(const k of['transactions','loans','notifications','support','dataRequests'])if(!Array.isArray(s[k]))s[k]=[];
-  s.config=Object.assign({feePercent:20,rewardAmount:50},s.config||{});return s;}catch{return defaults();}}
+  s.config=Object.assign({feePercent:20,rewardAmount:50,welcomeBonus:100,withdrawalMin:200},s.config||{});return s;}catch{return defaults();}}
 let S=load();const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 function toast(m){$('#toastRoot').innerHTML=`<div class="toast">${esc(m)}</div>`;setTimeout(()=>$('#toastRoot').innerHTML='',3000);}
 function pill(s){const c=/approved|demo payment completed|success|disbursed|repaid/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/submitted|pending|review/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
@@ -39,7 +39,11 @@ function render(){S=load();const app=$('#app');
  /* Simulated demo-payment records only — clearly test records, never a real
     collection. Matches both the category and the legacy type wording. */
  const demoPayments=S.transactions.filter(t=>t.category==='Demo Payment'||String(t.type||'').includes('Demo payment'));
- const demoPaymentTotal=demoPayments.reduce((a,t)=>a+Number(t.amount||0),0);
+ const demoPaymentTotal=demoPayments.reduce((a,t)=>a+Math.abs(Number(t.amount||0)),0);
+ const byCat=c=>S.transactions.filter(t=>t.category===c);
+ const sumAbs=list=>list.reduce((a,t)=>a+Math.abs(Number(t.amount||0)),0);
+ const welcomeBonuses=byCat('Welcome Bonus'),demoDeposits=byCat('Demo Deposits'),demoWithdrawals=byCat('Demo Withdrawals');
+ const loanFees=S.transactions.filter(t=>['Loan Fee Simulations','Demo Payment'].includes(t.category));
  const stats=[
   ['Users (this browser)',S.user?1:0,'Sandbox account on this device'],
   ['Loans',loans.length,'All simulated applications'],
@@ -55,6 +59,11 @@ function render(){S=load();const app=$('#app');
   ['Repaid',count('Repaid'),'Simulated repayments'],
   ['Outstanding (simulated)',L.formatBWP(outstanding),'Approved + Approved (simulated) + Disbursed'],
   ['Demo payments (test)',demoPayments.length,`${L.formatBWP(demoPaymentTotal)} simulated — never collected`],
+  ['Welcome bonuses (DEMO)',welcomeBonuses.length,`${L.formatBWP(sumAbs(welcomeBonuses))} DEMO BWP — no cash value`],
+  ['Demo deposits',demoDeposits.length,`${L.formatBWP(sumAbs(demoDeposits))} simulated`],
+  ['Demo withdrawals',demoWithdrawals.length,`${L.formatBWP(sumAbs(demoWithdrawals))} simulated — not redeemable`],
+  ['Loan fee simulations',loanFees.length,`${L.formatBWP(sumAbs(loanFees))} simulated from DEMO wallets`],
+  ['User wallet balance (DEMO)',L.formatBWP(S.wallet),'This browser sandbox user'],
   ['Transactions',S.transactions.length,'All sandbox records'],
  ];
  app.innerHTML=`<div class="header"><div class="logo"><div class="logo-mark">P</div><div><strong>Pula Finance Admin</strong><div class="muted small">TEST MODE — simulated data only</div></div></div>
@@ -70,7 +79,7 @@ function render(){S=load();const app=$('#app');
  <div class="grid">${stats.map(([k,v,sub])=>`<div class="card" style="margin:0"><div class="muted small">${esc(k)}</div><h2>${esc(v)}</h2><div class="muted small">${esc(sub)}</div></div>`).join('')}</div>
 
  <div class="card">${sectionHead('Users','Sandbox account stored in this browser. Suspension is a simulated admin action only.')}
- ${S.user?`<div class="listitem"><div><strong>${esc(S.user.name)}</strong> <span class="pill warn">Unverified sandbox</span><div class="muted small">${esc(L.maskPhone(S.user.phone))} · wallet ${esc(L.formatBWP(S.wallet))} simulated</div></div>
+ ${S.user?`<div class="listitem"><div><strong>${esc(S.user.name)}</strong> <span class="pill warn">Unverified sandbox</span><div class="muted small">${esc(L.maskPhone(S.user.phone))} · DEMO wallet ${esc(L.formatBWP(S.wallet))} (no cash value)${S.user.orangeNumber?` · Orange ${esc(L.maskPhone(S.user.orangeNumber))}`:''}</div></div>
  <span>${S.suspended?pill('Suspended'):pill('Active')}<button class="btn smallbtn ${S.suspended?'':'danger'}" id="suspend">${S.suspended?'Unsuspend':'Suspend'} user</button></span></div>`:'<p class="muted">No sandbox user yet. Register or load demo data in the customer app.</p>'}</div>
 
  <div class="card">${sectionHead('Loan review','Review simulated applications, update status and notes, or use the quick simulated decisions. Fees are display-only and never collected.')}
@@ -85,6 +94,13 @@ function render(){S=load();const app=$('#app');
  <div class="muted small">${esc(t.id)} · ${esc(t.category)}${t.date?` · ${esc(fmtDate(t.date))}`:''}${t.desc?`<br>${esc(t.desc)}`:''}</div></div>
  <span><strong>${esc(L.formatBWP(t.amount))}</strong> ${pill(t.status||'Simulated')}</span></div>`).join(''):'<p class="muted">No simulated demo-payment records yet. Completed demo payments from the customer app will appear here, clearly labelled as test records.</p>'}</div>
 
+ <div class="card">${sectionHead('Demo wallet activity','Welcome bonuses, demo deposits/withdrawals and loan-fee simulations in this browser. DEMO BWP only — no cash value, nothing redeemable.')}
+ ${[['Welcome Bonus',welcomeBonuses],['Demo Deposits',demoDeposits],['Demo Withdrawals',demoWithdrawals],['Loan Fee Simulations',loanFees]].map(([title,list])=>`
+ <h3>${title} (${list.length} · ${esc(L.formatBWP(sumAbs(list)))})</h3>
+ ${list.length?list.map(t=>`<div class="listitem"><div><strong>${esc(t.type)}</strong> <span class="pill warn">TEST MODE</span>
+ <div class="muted small">${esc(t.id)} · ${esc(t.category)}${t.date?` · ${esc(fmtDate(t.date))}`:''}${t.desc?`<br>${esc(t.desc)}`:''}</div></div>
+ <span><strong>${esc(L.formatBWP(t.amount))}</strong> ${pill(t.status||'Simulated')}</span></div>`).join(''):'<p class="muted">None yet.</p>'}`).join('')}</div>
+
  <div class="card">${sectionHead('Support inbox','Simulated conversation with the sandbox customer.')}
  <div>${S.support.length?S.support.map(m=>`<div class="listitem"><div><strong>${m.from==='admin'?'Admin (demo)':m.from==='system'?'System':'Customer'}</strong><div class="muted">${esc(m.text)}</div><div class="muted small">${esc(fmtDate(m.date))}</div></div></div>`).join(''):'<p class="muted">No support messages.</p>'}</div>
  <form id="replyForm"><label>Reply as demo admin<input name="text" required placeholder="Simulated support reply"></label><button class="btn">Send reply</button></form></div>
@@ -94,6 +110,8 @@ function render(){S=load();const app=$('#app');
  <form id="configForm">
  <label>Loan fee simulation % (display only, never collected upfront)<input name="feePercent" type="number" min="0" max="100" step="0.5" value="${esc(S.config.feePercent)}"></label>
  <label>Reward amount (points)<input name="rewardAmount" type="number" min="0" step="1" value="${esc(S.config.rewardAmount)}"></label>
+ <label>Welcome bonus (DEMO BWP, new registrations)<input name="welcomeBonus" type="number" min="0" step="1" value="${esc(S.config.welcomeBonus)}"></label>
+ <label>Minimum demo withdrawal (DEMO BWP)<input name="withdrawalMin" type="number" min="0" step="1" value="${esc(S.config.withdrawalMin)}"></label>
  <button class="btn">Save config</button></form></div>
 
  <div class="card">${sectionHead('Broadcast notification (simulated)','Sends an in-app sandbox notification to the demo user in this browser.')}
@@ -105,8 +123,8 @@ function render(){S=load();const app=$('#app');
  ${S.dataRequests?.length?S.dataRequests.map((r,i)=>`<div class="listitem"><span>${esc(r.id)} · ${esc(fmtDate(r.date))}</span><span>${pill(r.status)}
  <select data-del="${i}">${['Pending','Under Review','Approved','Rejected'].map(s=>`<option ${r.status===s?'selected':''}>${s}</option>`).join('')}</select></span></div>`).join(''):'<p class="muted">None.</p>'}</div>
 
- <div class="card">${sectionHead('Recent transactions','Latest simulated wallet and loan records in this browser.')}
- ${S.transactions.slice(0,10).map(t=>`<div class="listitem"><div><strong>${esc(t.type)}</strong><div class="muted small">${esc(t.id)} · ${esc(t.category)}${t.date?` · ${esc(fmtDate(t.date))}`:''}${t.desc?`<br>${esc(t.desc)}`:''}</div></div><span>${esc(L.formatBWP(t.amount))} ${pill(t.status)}</span></div>`).join('')||'<p class="muted">No transactions found</p>'}</div>`;
+ <div class="card">${sectionHead('Transaction history (all demo activity)','Simulated wallet and loan records with DEMO references in this browser.')}
+ ${S.transactions.slice(0,50).map(t=>`<div class="listitem"><div><strong>${esc(t.type)}</strong><div class="muted small">${esc(t.id)} · ${esc(t.category)}${t.date?` · ${esc(fmtDate(t.date))}`:''}${t.desc?`<br>${esc(t.desc)}`:''}</div></div><span>${esc(L.formatBWP(t.amount))} ${pill(t.status)}</span></div>`).join('')||'<p class="muted">No transactions found</p>'}</div>`;
  bind();
 }
 function loanDetail(l,i){const b=L.feeBreakdown(l.amount,l.feePercent);
@@ -126,7 +144,7 @@ function setLoanStatus(i,status,note){const l=S.loans[i];if(!l)return;const prev
     legacy Approved status and from Approved (simulated) alike (as before, the
     admin may also set Disbursed directly from the status select). */
  if(status==='Disbursed'&&prev!=='Disbursed'){const net=L.feeBreakdown(l.amount,l.feePercent).net;S.wallet+=net;S.loanBalance+=Number(l.amount);
-  S.transactions.unshift({id:L.reference('PF'),type:'Loan disbursed (simulated)',category:'Loans',amount:net,status:'Success',desc:'Simulated disbursement '+l.id,date:new Date().toISOString()});}
+  S.transactions.unshift({id:L.reference('PF'),type:'Loan disbursement simulation',category:'Loan Disbursement Simulations',amount:net,status:'Success',desc:'Simulated disbursement '+l.id,date:new Date().toISOString()});}
  if(status==='Repaid'&&prev!=='Repaid')S.loanBalance=Math.max(0,S.loanBalance-Number(l.amount));
  notify('Loan status updated (simulated)',`${l.id}: ${status}`);save();render();toast('Loan '+status+' (simulated)');}
 function bind(){
@@ -137,7 +155,7 @@ function bind(){
  document.querySelectorAll('[data-quick]').forEach(b=>b.onclick=()=>setLoanStatus(Number(b.dataset.i),b.dataset.quick));
  const la=$('#loanAction');if(la)la.onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(la));setLoanStatus(Number(la.dataset.i),d.status,d.note);};
  $('#replyForm').onsubmit=e=>{e.preventDefault();const text=new FormData(e.target).get('text');S.support.push({from:'admin',text,date:new Date().toISOString()});notify('Support reply (simulated)',text);save();render();};
- $('#configForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));S.config.feePercent=Number(d.feePercent);S.config.rewardAmount=Number(d.rewardAmount);save();render();toast('Sandbox config saved');};
+ $('#configForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));S.config.feePercent=Number(d.feePercent);S.config.rewardAmount=Number(d.rewardAmount);S.config.welcomeBonus=Number(d.welcomeBonus);S.config.withdrawalMin=Number(d.withdrawalMin);save();render();toast('Sandbox config saved');};
  $('#broadcastForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));notify(d.title,d.body);save();render();toast('Broadcast sent (simulated)');};
  document.querySelectorAll('[data-del]').forEach(sel=>sel.onchange=()=>{S.dataRequests[Number(sel.dataset.del)].status=sel.value;save();render();});
 }

@@ -42,7 +42,13 @@ non-simulated provider in this build).
 
 | Method | Path | Auth | Body / notes |
 |---|---|---|---|
-| GET | `/api/wallet` | user | Simulated BWP balance. |
+| GET | `/api/wallet` | user | DEMO BWP balance + breakdown (welcome bonus/deposits/withdrawals/loan fees/disbursements) + masked registered Orange Money. |
+| POST | `/api/wallet/deposit` | user | `{amount, idempotencyKey?}` demo deposit to fictional `00000000`; simulated credit only. |
+| POST | `/api/wallet/withdraw` | user | `{amount, idempotencyKey?}` demo withdrawal, min P200, registered number only, status `Demo Withdrawal Completed`, not redeemable. |
+| PUT | `/api/me/orange-money` | user | `{number, holder, pin}` update registered demo Orange Money number (PIN check). |
+| POST | `/api/loans/applications/:id/pay-fee` | user | Pay simulated loan fee from DEMO wallet (atomic debit, idempotent). |
+| PUT | `/api/admin/config/wallet` | admin | `{welcomeBonusBwp?, minDemoWithdrawalBwp?}`. |
+| GET | `/api/admin/transactions` | admin | All demo transactions with categories/references (`?type=` filter). |
 | POST | `/api/wallet/topup` | user | `{amount}` simulated top-up. |
 | POST | `/api/wallet/transfer` | user | `{recipientPhone, amount, narration?}` to another sandbox user. 404 if no sandbox account, 422 on insufficient simulated balance / limit. |
 | POST | `/api/wallet/orange-money/send` | user | `{recipientPhone, amount, narration?}` **simulated** Orange Money send — never contacts Orange. Failures are recorded as `SIMULATED_FAILED` transactions. |

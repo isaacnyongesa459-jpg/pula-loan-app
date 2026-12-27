@@ -38,6 +38,10 @@ enum LoanStatus {
 }
 
 enum TransactionType {
+  WELCOME_BONUS
+  DEMO_DEPOSIT
+  DEMO_WITHDRAWAL
+  LOAN_FEE_SIMULATED
   SANDBOX_CREDIT
   SIMULATED_TOPUP
   TRANSFER_OUT_SIMULATED
@@ -76,6 +80,8 @@ model User {
   pinHash      String // scrypt hash, never the PIN itself
   status       UserStatus @default(ACTIVE)
   referralCode String     @unique
+  orangeMoneyNumber String? // registered demo destination, UNVERIFIED, +267…
+  orangeMoneyHolder String?
   referredById String?
   referredBy   User?      @relation("Referrals", fields: [referredById], references: [id])
   referrals    User[]     @relation("Referrals")
@@ -132,6 +138,8 @@ model Session {
 
 model FinancialAccount {
   id                 String             @id @default(cuid())
+  holderName         String?
+  isPrimary          Boolean            @default(false)
   userId             String
   user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind               String // e.g. ORANGE_MONEY, BANK (labels only; no real link)
@@ -162,6 +170,8 @@ model LoanApplication {
   user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   amountBwp       Decimal               @db.Decimal(14, 2)
   feePercent      Decimal               @db.Decimal(6, 2) // snapshot of admin config at apply time
+  demoFeePaidAt   DateTime? // simulated fee deducted from DEMO wallet only
+  demoFeeReference String?
   feeBwp          Decimal               @db.Decimal(14, 2) // simulated; added to repayable, never collected upfront
   totalRepayableBwp Decimal             @db.Decimal(14, 2)
   termMonths      Int
@@ -214,7 +224,8 @@ model Wallet {
   id           String   @id @default(cuid())
   userId       String   @unique
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  balanceBwp   Decimal  @default(0) @db.Decimal(14, 2) // simulated balance only
+  balanceBwp   Decimal  @default(0) @db.Decimal(14, 2) // DEMO balance only, no cash value
+  welcomeBonusGrantedAt DateTime? // set once; guards duplicate welcome bonus
   currency     String   @default("BWP")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -231,6 +242,7 @@ model Transaction {
   counterpartyPhone String?
   counterpartyName String?
   reference        String            @unique
+  idempotencyKey   String?           @unique // duplicate submissions return original
   narration        String?
   simulated        Boolean           @default(true)
   createdAt        DateTime          @default(now())

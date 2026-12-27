@@ -6,13 +6,13 @@ const L = window.PulaLogic;
 const KEY = 'pula_sandbox_v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {}, loanDraft = null, loanStep = 1, loanData = {}, currentLoanId = null;
+let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {}, loanDraft = null, loanStep = 1, loanData = {}, currentLoanId = null, depositDraft = null, withdrawDraft = null;
 
 function defaults(){return {user:null,pin:null,locked:false,suspended:false,wallet:0,loanBalance:0,savings:0,
  transactions:[],loans:[],goals:[],accounts:[],favourites:[],notifications:[],support:[],dataRequests:[],
- rewards:{code:'',points:0,history:[],invited:0},config:{feePercent:20,rewardAmount:50},
+ rewards:{code:'',points:0,history:[],invited:0},config:{feePercent:20,rewardAmount:50,welcomeBonus:100,withdrawalMin:200},
  settings:{language:'English',notifications:true,contacts:false,marketing:false,hideBalance:false},permissionsSeen:false};}
-function load(){try{return Object.assign(defaults(),JSON.parse(localStorage.getItem(KEY))||{});}catch{return defaults();}}
+function load(){try{const d=defaults(),x=JSON.parse(localStorage.getItem(KEY))||{};const out=Object.assign(d,x);out.config=Object.assign(d.config,x.config||{});out.settings=Object.assign(d.settings,x.settings||{});return out;}catch{return defaults();}}
 let S = load();
 function save(){localStorage.setItem(KEY,JSON.stringify(S));}
 function reload(){S=load();}
@@ -20,7 +20,13 @@ function toast(m){$('#toastRoot').innerHTML=`<div class="toast">${esc(m)}</div>`
 function modal(html){$('#modalRoot').innerHTML=`<div class="modal-back" data-action="modal-back"><div class="modal" role="dialog" aria-modal="true">${html}<button class="btn secondary" data-action="close-modal">Close</button></div></div>`;}
 function closeModal(){$('#modalRoot').innerHTML='';}
 function notify(title,body){S.notifications.unshift({id:L.reference('N'),title,body,read:false,date:new Date().toISOString()});}
-function addTx(type,category,amount,status,desc){const t={id:L.reference('PF'),type,category,amount:Number(amount)||0,status:status||'Success',desc:desc||type,date:new Date().toISOString()};S.transactions.unshift(t);return t;}
+function addTx(type,category,amount,status,desc,idempotencyKey){
+ if(idempotencyKey){const old=S.transactions.find(t=>t.idempotencyKey===idempotencyKey);if(old)return old;}
+ const t={id:L.reference(category&&category.startsWith('Demo')?'DEMO':'PF'),type,category,amount:Number(amount)||0,status:status||'Success',desc:desc||type,date:new Date().toISOString(),idempotencyKey:idempotencyKey||null};S.transactions.unshift(t);return t;}
+function registeredOrange(){const a=S.accounts.find(x=>x.primary)||S.accounts[0];
+ if(a)return{number:a.number,holder:a.holder||S.user?.name||''};
+ return S.user?.orangeNumber?{number:S.user.orangeNumber,holder:S.user.orangeHolder||S.user.name}:null;}
+function demoNotice(){return '<div class="notice"><strong>DEMO MODE:</strong> DEMO BWP balances, bonuses, deposits, withdrawals and fees are simulated, have no cash value, and are not redeemable or transferable as real money.</div>';}
 async function hashPin(pin,salt){const data=new TextEncoder().encode(salt+':'+pin);const buf=await crypto.subtle.digest('SHA-256',data);return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');}
 function initials(n){return String(n||'P F').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'PF';}
 function statusPill(s){const c=/approved|success|disbursed|repaid|active|completed/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
@@ -36,7 +42,7 @@ function renderNav(){
 }
 function go(v){view=v;render();window.scrollTo(0,0);}
 function render(){reload();renderNav();const app=$('#app');
-  const views={welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,loanPay:vLoanPay,loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,settings:vSettings};
+  const views={welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,loanPay:vLoanPay,loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,settings:vSettings,wallet:vWallet,deposit:vDeposit,withdraw:vWithdraw};
   if(S.user&&S.locked&&!['login','forgot'].includes(view)) view='login';
   app.innerHTML=(views[view]||vWelcome)(); bindForms();
 }
@@ -52,6 +58,9 @@ function vRegister(){return `${logo()}<h1>Create sandbox account</h1><p class="m
  <form id="registerForm">${field('Full name','name','text','','required placeholder="e.g. Demo User"')}
  ${field('Phone (+267)','phone','tel','+267','required inputmode="tel"')}
  ${field('Email (optional)','email','email')}
+ ${field('Registered Orange Money number (+267)','orangeNumber','tel','+267','required inputmode="tel"')}
+ ${field('Orange Money account holder name','orangeHolder','text','','required placeholder="Account holder (dummy accepted)"')}
+ <div class="notice">New sandbox accounts receive a one-time <strong>P100.00 Welcome Bonus in DEMO BWP</strong>. It is fictional, has no cash value and cannot be withdrawn as real money.</div>
  <label>Create 4-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
  <label>Confirm 4-digit PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
  <p class="muted small">PIN is hashed locally with SHA-256 + salt for this demo. This is not production authentication.</p>
@@ -80,10 +89,11 @@ function vHome(){const u=S.user;const latest=S.loans[0];const dateStr=new Date()
  <h1 style="margin-top:2px">${greet}, ${esc(u.name.split(' ')[0])}</h1>
  <p class="muted" style="margin-top:0">Dumela · <span class="pill warn">Unverified sandbox</span></p>
  ${S.suspended?'<div class="notice">This sandbox account is suspended by the demo admin. Actions are simulated and may be blocked.</div>':''}
- <div class="card wallet"><div class="row"><span class="muted">Wallet balance · BWP (simulated)</span><button class="btn smallbtn secondary" data-action="toggle-balance" aria-label="Show or hide balance">${showBalance&&!S.settings.hideBalance?'Hide':'Show'}</button></div>
+ <div class="card wallet"><div class="row"><span class="muted">Wallet balance · DEMO BWP (simulated, no cash value)</span><button class="btn smallbtn secondary" data-action="toggle-balance" aria-label="Show or hide balance">${showBalance&&!S.settings.hideBalance?'Hide':'Show'}</button></div>
  <div class="balance">${showBalance&&!S.settings.hideBalance?L.formatBWP(S.wallet):'BWP ••••••'}</div>
  <p class="muted small" style="margin-top:0">TEST MODE — demo balance from this browser only, not real money.</p>
- <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="transfer">Send Money</button></div>
+ <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div>
+ <div class="row"><button class="btn secondary" data-action="nav" data-view="wallet">Wallet Details</button><button class="btn secondary" data-action="nav" data-view="transfer">Send Money</button></div>
  <button class="btn ghost" data-action="nav" data-view="transactions">Transaction history</button></div>
  <h2>Quick actions</h2><div class="grid4">
  ${[['orange','🟠','Orange Money'],['bills','🧾','Pay Bills'],['airtime','📱','Buy Airtime'],['accounts-nav','🏦','Financial Accounts']].map(([a,i,t])=>`<button class="quick" data-action="${a}"><b>${i}</b>${t}</button>`).join('')}</div>
@@ -101,6 +111,46 @@ function vHome(){const u=S.user;const latest=S.loans[0];const dateStr=new Date()
  <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>`;}
 function displayStatus(st){return st==='Pending'?'Submitted':st==='Approved'?'Approved (simulated)':st==='Rejected'?'Rejected (simulated)':st;}
 function txRow(t){return `<div class="listitem"><div><strong>${esc(t.type)}</strong><div class="muted small">${esc(t.desc)} · ${new Date(t.date).toLocaleString()}<br>${esc(t.id)} · ${esc(t.category)}</div></div><div style="text-align:right"><strong>${L.formatBWP(t.amount)}</strong><br>${statusPill(t.status)}</div></div>`;}
+
+/* ---------- Demo wallet ---------- */
+function vWallet(){const b=L.walletBreakdown(S.transactions);const rows=[
+ ['Available demo balance',S.wallet],['Welcome Bonus',b.welcomeBonus],['Demo deposits',b.deposits],
+ ['Demo withdrawals',b.withdrawals],['Loan fee simulations',b.loanFees],['Loan disbursement simulations',b.disbursements]];
+ return `<h1>Demo Wallet</h1>${demoNotice()}
+ <div class="card wallet"><span class="muted">Available balance · DEMO BWP</span><div class="balance">${L.formatBWP(S.wallet)}</div>
+ <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div></div>
+ <div class="card"><h2>Wallet breakdown</h2>${rows.map(([k,v])=>`<div class="listitem"><span>${k}</span><strong>${L.formatBWP(v)}</strong></div>`).join('')}
+ <button class="btn secondary" data-action="nav" data-view="transactions">Transaction history</button></div>`;}
+function vDeposit(){if(!depositDraft)depositDraft={reference:L.reference('DEMO-DEP'),amount:''};
+ return `<h1>Add Money — Demo Deposit</h1>${demoNotice()}
+ <div class="demo-pay"><div class="orange-brand"><div class="orange-mark">O</div><div><strong>Orange Money</strong><div class="muted small">Demo instruction screen · Pula Finance TEST MODE</div></div></div>
+ <h2 style="text-align:center">DEMO MODE: This is a fictional payment destination. Do not send real money. No actual Orange Money transaction will occur.</h2>
+ <div class="muted small" style="text-align:center">Demo recipient placeholder</div><div class="recipient">00000000</div>
+ <div class="listitem"><span class="muted">Unique demo deposit reference</span><strong>${esc(depositDraft.reference)}</strong></div>
+ <form id="depositForm">${field('Deposit amount (DEMO BWP)','amount','number',depositDraft.amount,'required min="1" step="0.01" inputmode="decimal"')}
+ <p class="muted"><strong>Instructions:</strong> do not open Orange Money and do not send money anywhere. Confirming only credits simulated DEMO BWP inside this sandbox.</p>
+ <button class="btn" id="depositBtn">Confirm Demo Deposit</button></form>
+ <button class="btn secondary" data-action="nav" data-view="wallet">Back to Wallet</button></div>`;}
+function vWithdraw(){const reg=registeredOrange();const min=S.config.withdrawalMin||200;
+ return `<h1>Demo Withdrawal</h1>${demoNotice()}
+ <div class="card"><h2>Withdraw to Orange Money (simulated)</h2>
+ ${reg?`<div class="listitem"><span>Registered Orange Money number</span><strong>${esc(L.maskPhone(reg.number))}</strong></div>
+ <div class="listitem"><span>Account holder</span><strong>${esc(reg.holder)}</strong></div>`
+ :'<div class="notice">No registered Orange Money number yet. Add one in Financial Accounts first.</div>'}
+ <div class="listitem"><span>Available DEMO BWP balance</span><strong>${L.formatBWP(S.wallet)}</strong></div>
+ <p class="muted">Minimum withdrawal amount: <strong>${L.formatBWP(min)}</strong>. Only your registered Orange Money number can be selected.</p>
+ <form id="withdrawForm"><label>Destination<select name="destination" ${reg?'':'disabled'}><option value="registered">Orange Money · ${reg?esc(L.maskPhone(reg.number)):'none registered'}</option></select></label>
+ ${field('Withdrawal amount (DEMO BWP)','amount','number','','required min="'+min+'" step="0.01" inputmode="decimal"')}
+ <button class="btn" ${reg?'':'disabled'}>Review demo withdrawal</button></form>
+ <p class="muted"><strong>Not redeemable for cash:</strong> demo withdrawals are simulated only. No money will be sent to the registered phone number and Orange Money is not connected.</p>
+ <button class="btn secondary" data-action="nav" data-view="accounts">Manage registered number</button></div>`;}
+function reviewWithdraw(amount){const reg=registeredOrange();withdrawDraft={amount:Number(amount),reference:L.reference('DEMO-WD')};
+ modal(`<h2>Review demo withdrawal</h2>${demoNotice()}
+ <div class="listitem"><span>Destination</span><strong>Orange Money · ${esc(L.maskPhone(reg.number))}</strong></div>
+ <div class="listitem"><span>Amount</span><strong>${L.formatBWP(withdrawDraft.amount)} DEMO BWP</strong></div>
+ <div class="listitem"><span>Transaction reference</span><strong>${esc(withdrawDraft.reference)}</strong></div>
+ <p class="muted">Simulated only — not redeemable for cash and no money will be sent to ${esc(L.maskPhone(reg.number))}.</p>
+ <button class="btn" data-action="confirm-withdraw">Confirm Demo Withdrawal</button>`);}
 
 /* ---------- Transfer ---------- */
 function vTransfer(){
@@ -200,10 +250,13 @@ function vLoanPay(){const l=currentLoan();if(!l)return `<h1>Demo payment</h1><di
  <div class="muted small" style="text-align:center">Demo recipient number</div><div class="recipient">00000000</div>
  <div class="listitem"><span class="muted">Payment amount (simulated)</span><strong>${L.formatBWP(b.fee)}</strong></div>
  <div class="listitem"><span class="muted">Payment reference</span><strong>${esc(l.id)}</strong></div>
- <p class="muted"><strong>Instructions:</strong> do not open Orange Money and do not send money anywhere. Press Confirm Demo Payment and the result is simulated internally in this browser only. This does not guarantee loan approval.</p>
+ <div class="listitem"><span class="muted">Available DEMO BWP wallet balance</span><strong>${L.formatBWP(S.wallet)}</strong></div>
+ <p class="muted"><strong>Pay from demo wallet:</strong> confirming deducts the simulated fee from your DEMO BWP wallet balance only. It is not a real payment and not a condition for obtaining an actual loan. Do not open Orange Money and do not send money anywhere. This does not guarantee loan approval.</p>
+ ${!done&&S.wallet<b.fee?`<div class="notice"><strong>Insufficient DEMO BWP balance.</strong> You need ${L.formatBWP(b.fee-S.wallet)} more simulated DEMO BWP. Add a demo deposit first — no real money is required.</div>
+ <button class="btn" data-action="add-money">Add Money (demo deposit)</button>`:''}
  ${done?`<div class="info">Demo payment already simulated. Reference <strong>${esc(l.demoPayment.reference)}</strong>.</div>
  <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>`
- :`<button class="btn" data-action="confirm-demo-payment" id="demoPayBtn">Confirm Demo Payment</button>`}
+ :`<button class="btn" data-action="confirm-demo-payment" id="demoPayBtn" ${S.wallet<b.fee?'disabled':''}>Confirm Demo Payment from Wallet</button>`}
  <button class="btn secondary" data-action="nav" data-view="loans">Back to Application</button></div>`;}
 function vLoanStatus(){const l=currentLoan();if(!l)return `<h1>Loan status</h1><div class="card empty"><span class="big">▣</span>No simulated application yet.<button class="btn" data-action="nav" data-view="loanApply">Apply for Loan</button></div>`;
  const b=L.feeBreakdown(l.amount,l.feePercent);const st=displayStatus(l.status);
@@ -249,24 +302,32 @@ function vProfile(){const u=S.user;return `<div class="header"><div class="row">
  <div class="card"><div class="listitem"><span>Date of birth</span><span>${esc(u.dob||'Not provided')}</span></div>
  <div class="listitem"><span>Omang</span><span>${esc(L.mask(u.omang||''))}</span></div>
  <div class="listitem"><span>Email</span><span>${esc(u.email||'Not provided')}</span></div>
- <div class="listitem"><span>Phone</span><span>${esc(L.maskPhone(u.phone))}</span></div></div>
+ <div class="listitem"><span>Phone</span><span>${esc(L.maskPhone(u.phone))}</span></div>
+ <div class="listitem"><span>Registered Orange Money</span><span>${registeredOrange()?esc(L.maskPhone(registeredOrange().number)):'Not set'}</span></div></div>
  <div class="card"><button class="btn secondary" data-action="edit-profile">👤 Profile</button>${[['accounts','🏦 Financial Accounts'],['transactions','🧾 Transactions'],['help','❓ Help'],['rewards','★ Rewards'],['settings','⚙ App Settings']].map(([v,t])=>`<button class="btn secondary" data-action="nav" data-view="${v}">${t}</button>`).join('')}
  <button class="btn" data-action="lock">Close and Lock</button><button class="btn danger" data-action="logout">Logout</button></div>`;}
-function vAccounts(){return `<h1>Financial Accounts</h1><p class="muted">Simulated accounts only, stored locally.</p>
+function vAccounts(){const reg=registeredOrange();return `<h1>Financial Accounts</h1><p class="muted">Simulated accounts only, stored locally. DEMO BWP has no cash value.</p>
+ <div class="card"><h2>Registered Orange Money account</h2>
+ ${reg?`<div class="listitem"><span>Number</span><strong>${esc(L.maskPhone(reg.number))}</strong></div>
+ <div class="listitem"><span>Account holder</span><strong>${esc(reg.holder)}</strong></div>
+ <div class="listitem"><span>Country code</span><strong>+267</strong></div>`
+ :'<p class="muted">No registered Orange Money number yet.</p>'}
+ <p class="muted small">Demo withdrawals can only go to this registered number (masked). Updating it requires your sandbox PIN.</p>
+ <button class="btn" data-action="update-orange">Update registered Orange Money number</button></div>
  <div class="card"><h2>Mobile money accounts</h2>${S.accounts.length?S.accounts.map((a,i)=>`<div class="listitem"><div><strong>${esc(a.label)}</strong> ${a.primary?'<span class="pill ok">Primary</span>':''}<div class="muted small">${esc(L.maskPhone(a.number))} · ${esc(a.holder||'')}</div></div>
  <span><button class="btn smallbtn" data-action="account-primary" data-i="${i}">Make primary</button><button class="btn smallbtn secondary" data-action="account-edit" data-i="${i}">Edit</button><button class="btn smallbtn danger" data-action="account-delete" data-i="${i}">Delete</button></span></div>`).join(''):'<p class="muted">No mobile money accounts yet.</p>'}
  <form id="accountForm">${field('Label','label','text','','required placeholder="e.g. My Orange Money (simulated)"')}${field('Number (+267)','number','tel','+267','required')}${field('Holder name','holder','text',S.user.name)}<button class="btn">Add simulated account</button></form></div>
  <div class="card"><h2>Favourite recipients</h2>${S.favourites.length?S.favourites.map((f,i)=>`<div class="listitem"><div><strong>${esc(f.name)}</strong><div class="muted small">${esc(L.maskPhone(f.number))}</div></div><span><button class="btn smallbtn" data-action="fav-use" data-i="${i}">Transfer</button><button class="btn smallbtn secondary" data-action="fav-edit" data-i="${i}">Edit</button><button class="btn smallbtn danger" data-action="fav-delete" data-i="${i}">Delete</button></span></div>`).join(''):'<p class="muted">No favourites yet. Favourites appear in Transfer.</p>'}
  <form id="favForm">${field('Favourite name','name','text','','required')}${field('Number (+267)','number','tel','+267','required')}<button class="btn">Add favourite</button></form></div>
  <div class="card"><h2>Pula Finance bank account</h2><div class="notice"><strong>Not available.</strong> Pula Finance in this sandbox has no banking licence and does not offer a real bank account. This section is honest placeholder information only.</div></div>`;}
-function vTx(){const cats=['All','Loans','Transfers','Bills','Savings','Investments'];
- return `<h1>Transactions</h1><p class="muted">Simulated history with references.</p>
+function vTx(){const cats=['All',...L.TX_CATEGORIES,'Loans','Bills','Savings','Investments'];
+ return `<h1>Transactions</h1><p class="muted">Simulated DEMO BWP history with references. No cash value.</p>
  <div class="card"><label>Search<input id="txSearch" placeholder="Search type, reference, description"></label>
  <div class="row"><label>From<input id="txFrom" type="date"></label><label>To<input id="txTo" type="date"></label></div>
  <div class="chips">${cats.map(c=>`<button class="chip ${txFilter===c?'active':''}" data-action="tx-filter" data-cat="${c}">${c}</button>`).join('')}</div>
  <div id="txList"></div><button class="btn" data-action="statement">Request Statement (download)</button></div>`;}
 function renderTxList(){const el=$('#txList');if(!el)return;const q=($('#txSearch')?.value||'').toLowerCase(),from=$('#txFrom')?.value,to=$('#txTo')?.value;
- const list=S.transactions.filter(t=>(txFilter==='All'||t.category===txFilter)&&(!q||JSON.stringify(t).toLowerCase().includes(q))&&(!from||t.date.slice(0,10)>=from)&&(!to||t.date.slice(0,10)<=to));
+ const list=S.transactions.filter(t=>(txFilter==='All'||t.category===txFilter||(txFilter==='Loan Fee Simulations'&&t.category==='Demo Payment'))&&(!q||JSON.stringify(t).toLowerCase().includes(q))&&(!from||t.date.slice(0,10)>=from)&&(!to||t.date.slice(0,10)<=to));
  el.innerHTML=list.length?list.map(txRow).join(''):'<p class="muted">No transactions found</p>';}
 function vNotifications(){return `<h1>Notifications</h1><button class="btn secondary" data-action="notif-read-all">Mark all read</button>
  <div class="card">${S.notifications.length?S.notifications.map((n,i)=>`<div class="listitem"><div><strong>${n.read?'':'● '}${esc(n.title)}</strong><div class="muted small">${esc(n.body)}<br>${new Date(n.date).toLocaleString()}</div></div>${n.read?'':`<button class="btn smallbtn" data-action="notif-read" data-i="${i}">Read</button>`}</div>`).join(''):'<p class="muted">No notifications yet.</p>'}</div>`;}
@@ -310,12 +371,18 @@ function bindForms(){
   const on=(id,fn)=>{const f=$(id);if(f)f.addEventListener('submit',fn);};
   on('#registerForm',async e=>{e.preventDefault();const d=formData(e.target);
     if(!L.isBotswanaPhone(d.phone))return toast('Enter a valid Botswana number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.orangeNumber))return toast('Enter a registered Orange Money number: +267 + 8 digits');
+    if(!d.orangeHolder?.trim())return toast('Enter the Orange Money account holder name');
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
     const salt=Math.random().toString(36).slice(2,12);
-    S.user={name:d.name,phone:L.normalisePhone(d.phone),email:d.email||'',username:d.name.toLowerCase().replace(/[^a-z]+/g,'.'),dob:'',omang:''};
-    S.pin=L.pinHashFormat(await hashPin(d.pin,salt),salt);S.locked=false;
-    if(!S.accounts.length)S.accounts=[{label:'Orange Money (simulated)',number:S.user.phone,holder:d.name,primary:true}];
-    notify('Welcome to TEST MODE','Your sandbox account was created. Simulated money only.');save();toast('Sandbox account created');go('home');});
+    const bonus=Number(S.config.welcomeBonus??100);
+    S.user={name:d.name,phone:L.normalisePhone(d.phone),email:d.email||'',username:d.name.toLowerCase().replace(/[^a-z]+/g,'.'),dob:'',omang:'',
+      orangeNumber:L.normalisePhone(d.orangeNumber),orangeHolder:d.orangeHolder.trim(),welcomeBonusGranted:true};
+    S.pin=L.pinHashFormat(await hashPin(d.pin,salt),salt);S.locked=false;S.wallet=bonus;
+    S.accounts=[{label:'Orange Money (simulated)',number:S.user.orangeNumber,holder:S.user.orangeHolder,primary:true}];
+    addTx('Welcome Bonus','Welcome Bonus',bonus,'Success','P100.00 Welcome Bonus — DEMO BWP, fictional, no cash value','welcome-bonus');
+    notify('Welcome Bonus received 🎉',`${L.formatBWP(bonus)} DEMO BWP Welcome Bonus credited to your demo wallet. Fictional — no cash value.`);
+    notify('Welcome to TEST MODE','Your sandbox account was created. Simulated money only.');save();toast('Sandbox account created — P100 DEMO Welcome Bonus');go('home');});
   on('#loginForm',async e=>{e.preventDefault();const d=formData(e.target);const pin=[d.p0,d.p1,d.p2,d.p3].join('');
     const parsed=L.parsePinHash(S.pin);if(!parsed)return toast('No PIN set on this device');
     if(await hashPin(pin,parsed.salt)!==parsed.hash)return toast('Incorrect PIN (sandbox)');
@@ -324,6 +391,34 @@ function bindForms(){
     if(!S.user||L.normalisePhone(d.phone)!==S.user.phone)return toast('Phone does not match sandbox account');
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
     const salt=Math.random().toString(36).slice(2,12);S.pin=L.pinHashFormat(await hashPin(d.pin,salt),salt);S.locked=false;save();toast('PIN reset (simulated recovery)');go('home');});
+  on('#depositForm',e=>{e.preventDefault();const amt=Number(formData(e.target).amount);
+    if(S.suspended)return toast('Account suspended in sandbox');
+    if(!(amt>0))return toast('Enter a valid demo deposit amount');
+    const btn=$('#depositBtn');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span> Simulating demo deposit…';}
+    const ref=depositDraft.reference,key='deposit:'+ref;
+    setTimeout(()=>{if(!S.transactions.some(t=>t.idempotencyKey===key)){S.wallet=Math.round((S.wallet+amt)*100)/100;
+      addTx('Demo Deposit','Demo Deposits',amt,'Success','Demo deposit '+ref+' — fictional destination 00000000, no real money',key);
+      notify('Demo deposit simulated',`${L.formatBWP(amt)} DEMO BWP credited. Reference ${ref}. No real money moved.`);}
+    depositDraft=null;save();modal(`<div class="successicon">✓</div><h2>Demo deposit simulated</h2>
+    <p>Reference <strong>${esc(ref)}</strong><br>${L.formatBWP(amt)} DEMO BWP credited · New balance <strong>${L.formatBWP(S.wallet)}</strong></p>
+    <p class="muted">No Orange Money transaction occurred and no real money was sent. DEMO BWP has no cash value.</p>
+    <button class="btn" data-action="nav" data-view="wallet">View Demo Wallet</button>`);},500);});
+  on('#withdrawForm',e=>{e.preventDefault();const amt=Number(formData(e.target).amount);
+    if(S.suspended)return toast('Account suspended in sandbox');
+    if(!registeredOrange())return toast('Add a registered Orange Money number first');
+    const v=L.validateWithdrawal(amt,S.wallet,S.config.withdrawalMin||200);
+    if(!v.ok)return toast(v.error);
+    reviewWithdraw(v.amount);});
+  on('#orangeUpdateForm',async e=>{e.preventDefault();const d=formData(e.target);const parsed=L.parsePinHash(S.pin);
+    if(!parsed||await hashPin(d.pin,parsed.salt)!==parsed.hash)return toast('PIN incorrect — number not updated');
+    if(!L.isBotswanaPhone(d.number))return toast('Enter a valid Botswana number: +267 + 8 digits');
+    if(!d.holder?.trim())return toast('Enter the account holder name');
+    const number=L.normalisePhone(d.number);
+    S.user.orangeNumber=number;S.user.orangeHolder=d.holder.trim();
+    const primary=S.accounts.find(x=>x.primary)||S.accounts[0];
+    if(primary){primary.number=number;primary.holder=d.holder.trim();primary.label='Orange Money (simulated)';}
+    else S.accounts=[{label:'Orange Money (simulated)',number,holder:d.holder.trim(),primary:true}];
+    notify('Registered Orange Money updated (simulated)',`Demo withdrawals now use ${L.maskPhone(number)}.`);save();closeModal();render();toast('Registered number updated (simulated)');});
   on('#transferForm',e=>{e.preventDefault();reviewTransfer(formData(e.target));});
   on('#loanStepForm',e=>{e.preventDefault();const d=formData(e.target);Object.assign(loanData,d);
     const err=m=>{const el=$('#loanError');if(el)el.textContent=m;toast(m);};
@@ -349,7 +444,7 @@ function bindForms(){
     if(code===S.rewards.code)return toast('You cannot redeem your own code');
     if(!code.startsWith('PULA'))return toast('Code not recognised in sandbox');
     S.rewards.points+=S.config.rewardAmount;S.rewards.history.unshift({label:'Redeemed '+code,points:S.config.rewardAmount,date:new Date().toISOString()});
-    notify('Reward redeemed (simulated)',`+${S.config.rewardAmount} points`);save();render();toast('Reward redeemed (simulated)');});
+    addTx('Reward redeemed','Rewards',0,'Success','Simulated reward points (no cash value)');notify('Reward redeemed (simulated)',`+${S.config.rewardAmount} points`);save();render();toast('Reward redeemed (simulated)');});
   on('#accountForm',e=>{e.preventDefault();const d=formData(e.target);S.accounts.push({label:d.label,number:L.normalisePhone(d.number),holder:d.holder,primary:!S.accounts.length});save();render();toast('Simulated account added');});
   on('#favForm',e=>{e.preventDefault();const d=formData(e.target);S.favourites.push({name:d.name,number:L.normalisePhone(d.number)});save();render();toast('Favourite added');});
   on('#supportForm',e=>{e.preventDefault();const text=formData(e.target).text;S.support.push({from:'user',text,date:new Date().toISOString()});
@@ -357,7 +452,7 @@ function bindForms(){
     notify('Support reply (simulated)','Customer care replied in the sandbox.');save();render();});
   on('#amountForm',e=>{e.preventDefault();const d=formData(e.target),a=Number(d.amount),next=e.target.dataset.next;closeModal();
     if(S.suspended&&next!=='add')return toast('Account suspended in sandbox');
-    if(next==='add'){S.wallet+=a;addTx('Add Money','Transfers',a,'Success','Simulated top-up '+(d.details||''));}
+    if(next==='add'){depositDraft={reference:L.reference('DEMO-DEP'),amount:a};go('deposit');return;}
     else if(next==='orange'||next==='bills'||next==='airtime'){
       if(a>S.wallet){addTx(next==='bills'?'Bill payment':next==='airtime'?'Buy Airtime':'Orange Money','Bills',a,'Failed','Insufficient simulated balance');save();render();return toast('Failed: insufficient simulated balance');}
       S.wallet-=a;addTx(next==='bills'?'Bill payment':next==='airtime'?'Buy Airtime':'Orange Money (simulated)','Bills',a,'Success',d.details||'Simulated');}
@@ -383,7 +478,23 @@ document.addEventListener('click',async e=>{
   if(a==='nav'){if(el.dataset.view==='loanApply'&&view!=='loanApply'&&!Object.keys(loanData).length)loanStep=1;closeModal();go(el.dataset.view);}
   else if(a==='close-modal'||a==='modal-back'&&e.target===el)closeModal();
   else if(a==='toggle-balance'){showBalance=!showBalance;render();}
-  else if(a==='add-money')amountModal('Add Money (simulated)','add');
+  else if(a==='add-money'){depositDraft={reference:L.reference('DEMO-DEP'),amount:''};closeModal();go('deposit');}
+  else if(a==='update-orange'){const reg=registeredOrange();simpleFormModal('Update registered Orange Money (simulated)','orangeUpdateForm',
+    field('Orange Money number (+267)','number','tel',reg?.number||'+267','required inputmode="tel"')+field('Account holder name','holder','text',reg?.holder||S.user.name,'required')+
+    '<label>Enter sandbox PIN to confirm<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>'+
+    '<p class="muted small">Security check: your PIN is verified locally in this sandbox. The number stays unverified and unlinked to real Orange Money.</p>','Update number');}
+  else if(a==='confirm-withdraw'){const d=withdrawDraft;if(!d)return;const reg=registeredOrange();
+    const v=L.validateWithdrawal(d.amount,S.wallet,S.config.withdrawalMin||200);
+    if(!v.ok){closeModal();return toast(v.error);}
+    const key='withdraw:'+d.reference;
+    if(!S.transactions.some(t=>t.idempotencyKey===key)){S.wallet=Math.round((S.wallet-d.amount)*100)/100;
+      const t=addTx('Demo Withdrawal','Demo Withdrawals',-d.amount,'Demo Withdrawal Completed',
+        'Demo withdrawal '+d.reference+' to registered Orange Money '+L.maskPhone(reg.number)+' — not redeemable, no money sent',key);t.id=d.reference;
+      notify('Demo Withdrawal Completed',`${L.formatBWP(d.amount)} DEMO BWP simulated withdrawal. Reference ${d.reference}. No money was sent.`);}
+    withdrawDraft=null;save();modal(`<div class="successicon">✓</div><h2>Demo Withdrawal Completed</h2>
+    <p>Reference <strong>${esc(d.reference)}</strong><br>${L.formatBWP(d.amount)} DEMO BWP · Orange Money ${esc(L.maskPhone(reg.number))}<br>New balance <strong>${L.formatBWP(S.wallet)}</strong></p>
+    <p class="muted">Simulated only — not redeemable for cash. No money will be sent to the registered phone number.</p>
+    <button class="btn" data-action="nav" data-view="wallet">View Demo Wallet</button>`);}
   else if(a==='orange')amountModal('Orange Money (simulated — no real connection)','orange');
   else if(a==='bills')amountModal('Bill Payments (simulated)','bills');
   else if(a==='airtime')amountModal('Buy Airtime (simulated)','airtime');
@@ -406,13 +517,17 @@ document.addEventListener('click',async e=>{
   else if(a==='confirm-demo-payment'){const l=currentLoan();if(!l)return;
     if(l.demoPayment){go('loanStatus');return;}
     el.disabled=true;el.innerHTML='<span class="spinner"></span> Simulating demo payment…';
+    const b0=L.feeBreakdown(l.amount,l.feePercent);
+    if(S.wallet<b0.fee){el.disabled=false;el.textContent='Confirm Demo Payment from Wallet';return toast('Insufficient DEMO BWP balance — Add Money (demo deposit) first');}
     setTimeout(()=>{const b=L.feeBreakdown(l.amount,l.feePercent);
-    const ref=L.reference('DEMO');l.demoPayment={reference:ref,amount:b.fee,feePercent:b.feePercent,recipient:'00000000',status:'Completed (simulated)',date:new Date().toISOString()};
+    if(S.wallet<b.fee)return toast('Insufficient DEMO BWP balance');
+    const ref=L.reference('DEMO');S.wallet=Math.round((S.wallet-b.fee)*100)/100;
+    l.demoPayment={reference:ref,amount:b.fee,feePercent:b.feePercent,recipient:'00000000',status:'Completed (simulated)',date:new Date().toISOString(),paidFromWallet:true};
     if(['Submitted','Pending','Under Review'].includes(l.status))l.status='Demo Payment Completed';
-    addTx('Demo payment (simulated)','Demo Payment',b.fee,'Success','DEMO payment '+ref+' for '+l.id+' — no real money');
-    notify('Demo payment simulated',`Reference ${ref}. No real money was sent. This does not guarantee approval.`);
+    addTx('Loan Fee Simulation','Loan Fee Simulations',-b.fee,'Success','Simulated loan fee '+ref+' for '+l.id+' paid from DEMO wallet — no real money','loan-fee:'+l.id);
+    notify('Demo payment simulated',`Reference ${ref}. Simulated fee deducted from DEMO wallet. No real money was sent. This does not guarantee approval.`);
     save();modal(`<div class="successicon">✓</div><h2>DEMO payment simulated</h2>
-    <p>Reference <strong>${ref}</strong><br>Amount <strong>${L.formatBWP(b.fee)}</strong> · Recipient <strong>00000000</strong> (test only)</p>
+    <p>Reference <strong>${ref}</strong><br>Amount <strong>${L.formatBWP(b.fee)}</strong> DEMO BWP deducted from wallet · New balance <strong>${L.formatBWP(S.wallet)}</strong> · Recipient <strong>00000000</strong> (test only)</p>
     <p class="muted">No Orange Money payment was initiated and no real money moved. This does not guarantee loan approval.</p>
     <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>`);},650);}
   else if(a==='savings-deposit')amountModal('Deposit to savings (simulated)','save-deposit');
@@ -449,13 +564,14 @@ document.addEventListener('click',async e=>{
 
 async function loadDemo(){
   const keepConfig=S.config;S=defaults();S.config=keepConfig;
-  const salt='demo-salt';S.user={name:'Demo User',phone:'+26771234567',email:'demo@example.invalid',username:'demo.user',dob:'1995-01-15',omang:'123456789'};
-  S.pin=L.pinHashFormat(await hashPin('1234',salt),salt);S.wallet=2500;S.savings=750;S.loanBalance=0;S.permissionsSeen=true;
+  const salt='demo-salt';S.user={name:'Demo User',phone:'+26771234567',email:'demo@example.invalid',username:'demo.user',dob:'1995-01-15',omang:'123456789',orangeNumber:'+26771234567',orangeHolder:'Demo User',welcomeBonusGranted:true};
+  S.pin=L.pinHashFormat(await hashPin('1234',salt),salt);S.wallet=2600;S.savings=750;S.loanBalance=0;S.permissionsSeen=true;
   S.accounts=[{label:'Orange Money (simulated)',number:'+26771234567',holder:'Demo User',primary:true}];
   S.favourites=[{name:'Demo Friend',number:'+26772345678'}];
   S.goals=[{name:'School fees',target:3000,saved:750}];
   S.rewards={code:'PULA-DEMO-123',points:120,invited:2,history:[{label:'Demo invite reward',points:50,date:new Date().toISOString()}]};
-  addTx('Add Money','Transfers',2500,'Success','Demo top-up (simulated)');
+  addTx('Welcome Bonus','Welcome Bonus',Number(S.config.welcomeBonus??100),'Success','P100.00 Welcome Bonus — DEMO BWP, fictional, no cash value','welcome-bonus');
+  addTx('Demo Deposit','Demo Deposits',2500,'Success','Demo deposit (simulated) — no real money');
   addTx('Savings deposit','Savings',750,'Success','Demo goal saving (simulated)');
   notify('Demo data loaded','Login PIN is 1234 in this sandbox demo. Simulated money only.');
   save();toast('Demo loaded — PIN 1234 (TEST MODE)');go('home');

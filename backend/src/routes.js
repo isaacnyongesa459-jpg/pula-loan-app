@@ -34,6 +34,26 @@ async function audit(prisma, actorType, actorId, action, entityType, entityId, d
 async function notify(prisma, userId, title, body) {
   try { await prisma.notification.create({ data: { userId, title, body } }); } catch { /* non-fatal */ }
 }
+async function getConfigNumber(prisma, key, fallback) {
+  const row = await prisma.appConfig.findUnique({ where: { key } });
+  const v = row ? Number(row.value) : fallback;
+  return Number.isFinite(v) && v >= 0 ? v : fallback;
+}
+const getWelcomeBonus = (prisma) => getConfigNumber(prisma, 'welcome_bonus_bwp', lib.SANDBOX.welcomeBonusBwp);
+const getWithdrawalMin = (prisma) => getConfigNumber(prisma, 'min_demo_withdrawal_bwp', lib.SANDBOX.minDemoWithdrawalBwp);
+/** Atomic conditional debit: succeeds only if balance covers amount (no negatives). */
+async function debitWallet(tx, userId, amount) {
+  const r = await tx.wallet.updateMany({
+    where: { userId, balanceBwp: { gte: amount } },
+    data: { balanceBwp: { decrement: amount } },
+  });
+  if (!r.count) throw Object.assign(new Error('INSUFFICIENT_SIMULATED_BALANCE'), { status: 422 });
+  return tx.wallet.findUnique({ where: { userId } });
+}
+async function findIdempotent(prisma, userId, key) {
+  if (!key) return null;
+  return prisma.transaction.findFirst({ where: { userId, idempotencyKey: key } });
+}
 async function getFeePercent(prisma) {
   const row = await prisma.appConfig.findUnique({ where: { key: 'loan_fee_percent' } });
   const v = row ? Number(row.value) : lib.SANDBOX.defaultLoanFeePercent;
@@ -79,6 +99,8 @@ function createRouter() {
     pin: z.string().regex(/^\d{4,6}$/, 'PIN must be 4-6 digits'),
     email: z.string().email().optional(),
     referralCode: z.string().max(40).optional(),
+    orangeMoneyNumber: z.string().min(8).max(20).optional(),
+    orangeMoneyHolder: z.string().trim().min(2).max(100).optional(),
   });
   router.post('/auth/register', authLimiter, asyncH(async (req, res) => {
     const body = parse(registerSchema, req.body, res); if (!body) return;
@@ -90,7 +112,11 @@ function createRouter() {
     }
     let referrer = null;
     if (body.referralCode) referrer = await prisma.user.findUnique({ where: { referralCode: body.referralCode.trim().toUpperCase() } });
-    const starting = lib.roundMoney(Number(process.env.SANDBOX_STARTING_BALANCE_BWP ?? 1000) || 0);
+    const orangeNumber = body.orangeMoneyNumber ? lib.normalizeBotswanaPhone(body.orangeMoneyNumber) : phone;
+    if (!orangeNumber) return res.status(400).json({ error: 'INVALID_ORANGE_MONEY_NUMBER', message: 'Enter a valid Botswana Orange Money number, e.g. +267 71 234 567.' });
+    const orangeHolder = body.orangeMoneyHolder || body.fullName;
+    // One-time P100 Welcome Bonus in DEMO BWP (admin-configurable, fictional).
+    const starting = lib.roundMoney(await getWelcomeBonus(prisma));
     const user = await prisma.$transaction(async (tx) => {
       const u = await tx.user.create({
         data: {
@@ -98,15 +124,19 @@ function createRouter() {
           pinHash: lib.hashPin(body.pin),
           referralCode: lib.generateReferralCode(body.fullName),
           referredById: referrer ? referrer.id : null,
+          orangeMoneyNumber: orangeNumber, orangeMoneyHolder: orangeHolder,
           profile: { create: {} }, // verificationStatus stays UNVERIFIED
-          wallet: { create: { balanceBwp: starting } },
+          wallet: { create: { balanceBwp: starting, welcomeBonusGrantedAt: new Date() } },
+          financialAccounts: { create: { kind: 'ORANGE_MONEY', label: 'Orange Money (simulated)',
+            accountReference: orangeNumber, holderName: orangeHolder, isPrimary: true } },
           savingsAccounts: { create: { label: 'Sandbox savings' } },
         },
       });
       if (starting > 0) {
         await tx.transaction.create({ data: {
-          userId: u.id, type: 'SANDBOX_CREDIT', amountBwp: starting, balanceAfterBwp: starting,
-          reference: lib.generateReference('SIM-START'), narration: 'Sandbox starting balance (simulated, not real money)',
+          userId: u.id, type: 'WELCOME_BONUS', amountBwp: starting, balanceAfterBwp: starting,
+          reference: lib.generateReference('DEMO-WELCOME'), idempotencyKey: `welcome-bonus:${u.id}`,
+          narration: 'Welcome Bonus — DEMO BWP, fictional, no cash value, not withdrawable as real money',
         } });
       }
       if (referrer) {
@@ -114,11 +144,13 @@ function createRouter() {
         await tx.reward.create({ data: { userId: referrer.id, kind: 'REFERRAL_POINTS', points: 50, note: 'Sandbox referral points (not cash)' } });
         await tx.reward.create({ data: { userId: u.id, kind: 'WELCOME_POINTS', points: 20, note: 'Sandbox welcome points (not cash)' } });
       }
+      await tx.notification.create({ data: { userId: u.id, title: 'Welcome Bonus received (DEMO)',
+        body: `BWP ${starting.toFixed(2)} DEMO Welcome Bonus credited to your demo wallet. Fictional — no cash value.` } });
       await tx.notification.create({ data: { userId: u.id, title: 'Welcome to Pula Finance (Sandbox)',
         body: 'This is a test environment. Balances are simulated and no real money moves.' } });
       return u;
     });
-    return res.status(201).json({ user: publicUser(user), mode: 'sandbox', simulatedBalanceBwp: starting,
+    return res.status(201).json({ user: publicUser(user), mode: 'sandbox', welcomeBonusBwp: starting, simulatedBalanceBwp: starting,
       message: 'Sandbox account created. Sign in with your phone number and PIN.' });
   }));
 
@@ -177,8 +209,115 @@ function createRouter() {
 
   // ---------------- wallet / transfers (simulated) ----------------
   router.get('/wallet', requireAuth, asyncH(async (req, res) => {
-    const wallet = await getPrisma().wallet.findUnique({ where: { userId: req.user.id } });
-    return res.json({ balanceBwp: num(wallet?.balanceBwp) ?? 0, currency: 'BWP', simulated: true, mode: 'sandbox' });
+    const prisma = getPrisma();
+    const [wallet, grouped] = await Promise.all([
+      prisma.wallet.findUnique({ where: { userId: req.user.id } }),
+      prisma.transaction.groupBy({ by: ['type'], where: { userId: req.user.id, status: 'SIMULATED_SUCCESS' },
+        _sum: { amountBwp: true } }),
+    ]);
+    const byType = Object.fromEntries(grouped.map((g) => [g.type, Math.abs(num(g._sum.amountBwp) ?? 0)]));
+    return res.json({ balanceBwp: num(wallet?.balanceBwp) ?? 0, currency: 'DEMO BWP', simulated: true, mode: 'sandbox',
+      welcomeBonusGranted: !!wallet?.welcomeBonusGrantedAt,
+      breakdown: {
+        welcomeBonusBwp: byType.WELCOME_BONUS ?? 0,
+        demoDepositsBwp: (byType.DEMO_DEPOSIT ?? 0) + (byType.SIMULATED_TOPUP ?? 0),
+        demoWithdrawalsBwp: byType.DEMO_WITHDRAWAL ?? 0,
+        loanFeeSimulationsBwp: byType.LOAN_FEE_SIMULATED ?? 0,
+        loanDisbursementsBwp: byType.LOAN_DISBURSEMENT_SIMULATED ?? 0,
+      },
+      registeredOrangeMoney: req.user.orangeMoneyNumber
+        ? { numberMasked: req.user.orangeMoneyNumber.replace(/.(?=.{3})/g, '•'), holder: req.user.orangeMoneyHolder }
+        : null,
+      note: 'DEMO BWP only — fictional, no cash value, not redeemable.' });
+  }));
+
+  const walletAmountSchema = z.object({ amount: z.number().positive().max(1000000),
+    idempotencyKey: z.string().trim().min(4).max(120).optional() });
+  // Demo deposit: fictional destination 00000000, simulated credit only.
+  router.post('/wallet/deposit', requireAuth, asyncH(async (req, res) => {
+    const body = parse(walletAmountSchema, req.body, res); if (!body) return;
+    const prisma = getPrisma();
+    const existing = await findIdempotent(prisma, req.user.id, body.idempotencyKey);
+    if (existing) {
+      const w = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
+      return res.json({ simulated: true, duplicate: true, reference: existing.reference,
+        balanceBwp: num(w?.balanceBwp) ?? 0, message: 'Demo deposit already recorded. No real money moved.' });
+    }
+    const reference = lib.generateReference('DEMO-DEP');
+    const wallet = await prisma.$transaction(async (tx) => {
+      const w = await tx.wallet.upsert({ where: { userId: req.user.id },
+        create: { userId: req.user.id, balanceBwp: body.amount },
+        update: { balanceBwp: { increment: body.amount } } });
+      await tx.transaction.create({ data: { userId: req.user.id, type: 'DEMO_DEPOSIT', amountBwp: body.amount,
+        balanceAfterBwp: w.balanceBwp, reference, idempotencyKey: body.idempotencyKey || null,
+        counterpartyPhone: lib.SANDBOX.demoRecipientPlaceholder,
+        narration: 'Demo deposit — fictional destination 00000000, no real money' } });
+      await tx.notification.create({ data: { userId: req.user.id, title: 'Demo deposit simulated',
+        body: `BWP ${body.amount.toFixed(2)} DEMO credited. Reference ${reference}. No real money moved.` } });
+      return w;
+    });
+    return res.json({ simulated: true, reference, balanceBwp: num(wallet.balanceBwp),
+      message: 'DEMO MODE: fictional payment destination 00000000. No actual Orange Money transaction occurred.' });
+  }));
+
+  // Demo withdrawal: registered number only, min P200, never redeemable.
+  router.post('/wallet/withdraw', requireAuth, asyncH(async (req, res) => {
+    const body = parse(walletAmountSchema, req.body, res); if (!body) return;
+    const prisma = getPrisma();
+    if (!req.user.orangeMoneyNumber) {
+      return res.status(422).json({ error: 'NO_REGISTERED_ORANGE_MONEY', simulated: true,
+        message: 'Register an Orange Money number in Financial Accounts first.' });
+    }
+    const existing = await findIdempotent(prisma, req.user.id, body.idempotencyKey);
+    if (existing) {
+      const w = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
+      return res.json({ simulated: true, duplicate: true, status: 'Demo Withdrawal Completed',
+        reference: existing.reference, balanceBwp: num(w?.balanceBwp) ?? 0,
+        message: 'Demo withdrawal already recorded. No money was sent.' });
+    }
+    const min = await getWithdrawalMin(prisma);
+    const wallet0 = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
+    const check = lib.validateDemoWithdrawal({ amount: body.amount, balance: num(wallet0?.balanceBwp) ?? 0, min });
+    if (!check.ok) return res.status(422).json({ error: check.error, minBwp: min, simulated: true,
+      message: check.error === 'BELOW_MINIMUM_WITHDRAWAL'
+        ? `Minimum demo withdrawal is BWP ${min.toFixed(2)}.` : 'Demo withdrawal could not be simulated.' });
+    const reference = lib.generateReference('DEMO-WD');
+    const wallet = await prisma.$transaction(async (tx) => {
+      const w = await debitWallet(tx, req.user.id, check.amount);
+      await tx.transaction.create({ data: { userId: req.user.id, type: 'DEMO_WITHDRAWAL', amountBwp: -check.amount,
+        balanceAfterBwp: w.balanceBwp, reference, idempotencyKey: body.idempotencyKey || null,
+        counterpartyPhone: req.user.orangeMoneyNumber, counterpartyName: req.user.orangeMoneyHolder,
+        narration: 'Demo Withdrawal Completed — simulated, not redeemable, no money sent' } });
+      await tx.notification.create({ data: { userId: req.user.id, title: 'Demo Withdrawal Completed',
+        body: `BWP ${check.amount.toFixed(2)} DEMO simulated withdrawal. Reference ${reference}. No money was sent.` } });
+      return w;
+    });
+    return res.json({ simulated: true, status: 'Demo Withdrawal Completed', reference,
+      amountBwp: check.amount, balanceBwp: num(wallet.balanceBwp),
+      destinationMasked: req.user.orangeMoneyNumber.replace(/.(?=.{3})/g, '•'),
+      message: 'Simulated only — not redeemable for cash. No money will be sent to the registered phone number.' });
+  }));
+
+  // Update registered Orange Money number (PIN check required).
+  router.put('/me/orange-money', requireAuth, asyncH(async (req, res) => {
+    const body = parse(z.object({ number: z.string().min(8).max(20),
+      holder: z.string().trim().min(2).max(100), pin: z.string().regex(/^\d{4,6}$/) }), req.body, res); if (!body) return;
+    if (!lib.verifyPin(body.pin, req.user.pinHash)) {
+      return res.status(401).json({ error: 'INVALID_PIN', message: 'PIN incorrect — number not updated.' });
+    }
+    const number = lib.normalizeBotswanaPhone(body.number);
+    if (!number) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana number, e.g. +267 71 234 567.' });
+    const prisma = getPrisma();
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: req.user.id },
+        data: { orangeMoneyNumber: number, orangeMoneyHolder: body.holder } });
+      await tx.financialAccount.updateMany({ where: { userId: req.user.id, kind: 'ORANGE_MONEY', isPrimary: true },
+        data: { accountReference: number, holderName: body.holder } });
+      await tx.notification.create({ data: { userId: req.user.id, title: 'Registered Orange Money updated (simulated)',
+        body: 'Demo withdrawals now use your updated registered number (masked in app).' } });
+    });
+    return res.json({ ok: true, simulated: true, numberMasked: number.replace(/.(?=.{3})/g, '•'), holder: body.holder,
+      note: 'UNVERIFIED sandbox number; not linked to real Orange Money.' });
   }));
 
   const amountSchema = z.object({ amount: z.number().positive().max(1000000) });
@@ -189,7 +328,7 @@ function createRouter() {
     if (!result.ok) return res.status(422).json({ error: result.reason, simulated: true, message: result.message });
     const wallet = await prisma.$transaction(async (tx) => {
       const w = await tx.wallet.update({ where: { userId: req.user.id }, data: { balanceBwp: { increment: body.amount } } });
-      await tx.transaction.create({ data: { userId: req.user.id, type: 'SIMULATED_TOPUP', amountBwp: body.amount,
+      await tx.transaction.create({ data: { userId: req.user.id, type: 'DEMO_DEPOSIT', amountBwp: body.amount,
         balanceAfterBwp: w.balanceBwp, reference: result.reference, narration: 'Simulated top-up (no real money)' } });
       return w;
     });
@@ -330,6 +469,40 @@ function createRouter() {
       where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, include: { repayments: true } });
     return res.json({ loans, simulated: true });
   }));
+  // Pay simulated loan fee from DEMO wallet (never real money / approval condition).
+  router.post('/loans/applications/:id/pay-fee', requireAuth, asyncH(async (req, res) => {
+    const body = parse(z.object({ idempotencyKey: z.string().trim().min(4).max(120).optional() }), req.body, res); if (!body) return;
+    const prisma = getPrisma();
+    const app = await prisma.loanApplication.findFirst({ where: { id: req.params.id, userId: req.user.id } });
+    if (!app) return res.status(404).json({ error: 'NOT_FOUND' });
+    if (app.demoFeePaidAt) {
+      const w = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
+      return res.json({ simulated: true, duplicate: true, reference: app.demoFeeReference,
+        balanceBwp: num(w?.balanceBwp) ?? 0, message: 'Simulated fee already paid from DEMO wallet.' });
+    }
+    const fee = num(app.feeBwp);
+    const wallet0 = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
+    if (lib.toCents(fee) > lib.toCents(num(wallet0?.balanceBwp) ?? 0)) {
+      return res.status(422).json({ error: 'INSUFFICIENT_SIMULATED_BALANCE', simulated: true, feeBwp: fee,
+        balanceBwp: num(wallet0?.balanceBwp) ?? 0,
+        message: 'Insufficient DEMO BWP balance. Add a demo deposit first — no real money is required.' });
+    }
+    const reference = lib.generateReference('DEMO-FEE');
+    const result = await prisma.$transaction(async (tx) => {
+      const w = await debitWallet(tx, req.user.id, fee);
+      const application = await tx.loanApplication.update({ where: { id: app.id },
+        data: { demoFeePaidAt: new Date(), demoFeeReference: reference } });
+      await tx.transaction.create({ data: { userId: req.user.id, type: 'LOAN_FEE_SIMULATED', amountBwp: -fee,
+        balanceAfterBwp: w.balanceBwp, reference, idempotencyKey: body.idempotencyKey || `loan-fee:${app.id}`,
+        narration: 'Loan Fee Simulation paid from DEMO wallet — no real money, not an approval condition' } });
+      await tx.notification.create({ data: { userId: req.user.id, title: 'Simulated loan fee paid from DEMO wallet',
+        body: `BWP ${fee.toFixed(2)} DEMO deducted. Reference ${reference}. This does not guarantee approval.` } });
+      return { application, balanceBwp: num(w.balanceBwp) };
+    });
+    return res.json({ simulated: true, reference, feeBwp: fee, ...result,
+      message: 'Simulated fee deducted from DEMO wallet. No real payment and no approval guarantee.' });
+  }));
+
   router.get('/loans/:id', requireAuth, asyncH(async (req, res) => {
     const loan = await getPrisma().loan.findFirst({ where: { id: req.params.id, userId: req.user.id }, include: { repayments: true } });
     if (!loan) return res.status(404).json({ error: 'NOT_FOUND' });
@@ -367,9 +540,22 @@ function createRouter() {
   // ---------------- transactions / statement ----------------
   router.get('/transactions', requireAuth, asyncH(async (req, res) => {
     const take = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const category = req.query.category ? String(req.query.category) : null;
+    const q = req.query.q ? String(req.query.q).trim() : '';
+    const types = category ? Object.keys(lib.TRANSACTION_CATEGORIES.includes(category)
+      ? Object.fromEntries(Object.entries({ WELCOME_BONUS: 'Welcome Bonus', DEMO_DEPOSIT: 'Demo Deposits',
+          SIMULATED_TOPUP: 'Demo Deposits', DEMO_WITHDRAWAL: 'Demo Withdrawals',
+          LOAN_FEE_SIMULATED: 'Loan Fee Simulations', LOAN_DISBURSEMENT_SIMULATED: 'Loan Disbursement Simulations',
+          TRANSFER_OUT_SIMULATED: 'Transfers', TRANSFER_IN_SIMULATED: 'Transfers',
+          ORANGE_MONEY_SEND_SIMULATED: 'Transfers' }).filter(([, c]) => c === category))
+      : {}) : null;
     const transactions = await getPrisma().transaction.findMany({
-      where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, take });
-    return res.json({ transactions, simulated: true });
+      where: { userId: req.user.id, ...(types ? { type: { in: types } } : {}),
+        ...(q ? { OR: [{ reference: { contains: q, mode: 'insensitive' } },
+          { narration: { contains: q, mode: 'insensitive' } }] } : {}) },
+      orderBy: { createdAt: 'desc' }, take });
+    return res.json({ transactions: transactions.map((t) => ({ ...t, category: lib.categoryForTxType(t.type) })),
+      categories: lib.TRANSACTION_CATEGORIES, simulated: true });
   }));
   router.get('/transactions/statement', requireAuth, asyncH(async (req, res) => {
     const prisma = getPrisma();
@@ -555,6 +741,7 @@ function createRouter() {
       transactions, openSupportConversations: openSupport,
       totalSimulatedWalletBalanceBwp: num(walletAgg._sum.balanceBwp) ?? 0,
       loanFeePercent: await getFeePercent(prisma),
+      welcomeBonusBwp: await getWelcomeBonus(prisma),
       note: 'All figures are simulated sandbox activity, not real money or real lending.' });
   }));
 
@@ -643,6 +830,7 @@ function createRouter() {
   router.get('/admin/config', requireAdmin(), asyncH(async (req, res) => {
     const prisma = getPrisma();
     return res.json({ mode: 'sandbox', loanFeePercent: await getFeePercent(prisma),
+      welcomeBonusBwp: await getWelcomeBonus(prisma), minDemoWithdrawalBwp: await getWithdrawalMin(prisma),
       feeCollectedUpfront: false,
       note: 'Simulation fee only. Changing it affects new simulated applications; existing applications keep their snapshot.' });
   }));
@@ -655,6 +843,33 @@ function createRouter() {
     await audit(prisma, 'ADMIN', req.admin.id, 'LOAN_FEE_CONFIG_UPDATED', 'AppConfig', 'loan_fee_percent',
       { loanFeePercent: body.loanFeePercent });
     return res.json({ ok: true, loanFeePercent: body.loanFeePercent, simulated: true, feeCollectedUpfront: false });
+  }));
+
+  router.put('/admin/config/wallet', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
+    const body = parse(z.object({ welcomeBonusBwp: z.number().min(0).max(100000).optional(),
+      minDemoWithdrawalBwp: z.number().min(0).max(100000).optional() }), req.body, res); if (!body) return;
+    const prisma = getPrisma();
+    for (const [key, value] of [['welcome_bonus_bwp', body.welcomeBonusBwp],
+      ['min_demo_withdrawal_bwp', body.minDemoWithdrawalBwp]]) {
+      if (value === undefined) continue;
+      await prisma.appConfig.upsert({ where: { key },
+        create: { key, value: String(value), updatedBy: req.admin.id },
+        update: { value: String(value), updatedBy: req.admin.id } });
+      await audit(prisma, 'ADMIN', req.admin.id, 'WALLET_CONFIG_UPDATED', 'AppConfig', key, { value });
+    }
+    return res.json({ ok: true, simulated: true, welcomeBonusBwp: await getWelcomeBonus(prisma),
+      minDemoWithdrawalBwp: await getWithdrawalMin(prisma),
+      note: 'DEMO BWP only. Welcome bonus applies to new registrations.' });
+  }));
+
+  router.get('/admin/transactions', requireAdmin(), asyncH(async (req, res) => {
+    const type = req.query.type ? String(req.query.type) : undefined;
+    const transactions = await getPrisma().transaction.findMany({
+      where: type ? { type } : {}, orderBy: { createdAt: 'desc' }, take: 300,
+      include: { user: { select: { id: true, fullName: true, phone: true } } } });
+    return res.json({ transactions: transactions.map((t) => ({ ...t, category: lib.categoryForTxType(t.type) })),
+      categories: lib.TRANSACTION_CATEGORIES, simulated: true,
+      note: 'All DEMO activity — no real money.' });
   }));
 
   router.post('/admin/admins', requireAdmin('SUPER_ADMIN'), asyncH(async (req, res) => {
