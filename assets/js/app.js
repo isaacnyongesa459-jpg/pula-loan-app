@@ -1015,6 +1015,17 @@ document.addEventListener('click',async e=>{
   else if(a==='logout'){S.locked=true;save();go('welcome');toast('Logged out');}
 });
 
-if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js').catch(()=>{}));
+if('serviceWorker' in navigator){
+  // Reload once when a new worker takes control so users never stay on a
+  // stale cached build; skip the reload on first-ever install.
+  const hadController=!!navigator.serviceWorker.controller;let swReloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
+  });
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('service-worker.js?v=5',{updateViaCache:'none'})
+      .then(reg=>reg.update()).catch(()=>{});
+  });
+}
 view=S.user?(S.locked?'login':'home'):'welcome';
 render();

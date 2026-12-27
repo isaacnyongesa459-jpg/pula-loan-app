@@ -31,7 +31,7 @@ test('Pula Finance branding and company details everywhere', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Pula Finance');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /pula-finance-v4/);
+  assert.match(read('service-worker.js'), /pula-finance-v5/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -226,4 +226,25 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.ok(app.includes('aria-current'), 'nav aria-current');
   assert.match(css, /overflow-x:hidden/);
   assert.doesNotMatch(read('service-worker.js'), /\.webp|icon-192\.png/);
+  // Stale-cache fix: network-first HTML/JS/CSS, precache bypasses HTTP
+  // cache, registration update check + one-time controllerchange reload,
+  // versioned asset URLs in every HTML entry point.
+  const sw = read('service-worker.js');
+  assert.match(sw, /networkFirst/);
+  assert.match(sw, /cache: "no-cache"/);
+  assert.match(sw, /cache: "reload"/);
+  assert.match(sw, /skipWaiting/);
+  for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
+    const js = read(f);
+    assert.ok(js.includes("register('service-worker.js?v=5',{updateViaCache:'none'})"), f);
+    assert.ok(js.includes('reg.update()'), f);
+    assert.ok(js.includes("'controllerchange'"), f);
+    assert.ok(js.includes('swReloaded'), f);
+  }
+  for (const f of ['index.html', 'admin.html', 'offline.html'])
+    assert.ok(read(f).includes('assets/css/app.css?v=5'), f);
+  assert.ok(read('index.html').includes('assets/js/app.js?v=5'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=5'));
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=5'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=5'));
 });

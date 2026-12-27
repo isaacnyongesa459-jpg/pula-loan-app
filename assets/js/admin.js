@@ -275,5 +275,16 @@ function bind(){
   document.querySelectorAll('[data-del]').forEach(sel=>sel.onchange=()=>{
     S.dataRequests[Number(sel.dataset.del)].status=sel.value;save();render();});
 }
-if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('service-worker.js').catch(()=>{}));
+if('serviceWorker' in navigator){
+  // Reload once when a new worker takes control so users never stay on a
+  // stale cached build; skip the reload on first-ever install.
+  const hadController=!!navigator.serviceWorker.controller;let swReloaded=false;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{
+    if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
+  });
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('service-worker.js?v=5',{updateViaCache:'none'})
+      .then(reg=>reg.update()).catch(()=>{});
+  });
+}
 render();
