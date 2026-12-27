@@ -200,3 +200,10 @@ html[data-theme="dark"] .card,html[data-theme="dark"] .feature,html[data-theme="
 html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:var(--surface2)}
 html[data-theme="dark"] .quick,html[data-theme="dark"] .chip,html[data-theme="dark"] details{background:var(--surface)}
 @media(prefers-reduced-motion:reduce){.modal{animation:none}.feature:hover,.edu-card:hover{transform:none}}
+
+/* Copy/paste protection: app text is not selectable; editable inputs are.
+   PIN/password/Omang fields also block copy/cut/paste in JS. */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+input[type="password"],.pinbox,[data-sensitive]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+img{-webkit-user-drag:none;user-drag:none}

@@ -12,7 +12,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let entered = sessionStorage.getItem('zaka_admin') === '1', selectedLoan = null;
 
-function defaults(){return {user:null,wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],
+function defaults(){return {id:null,user:null,goals:[],accounts:[],favourites:[],settings:{theme:'light'},permissionsSeen:false,wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],
   notifications:[],support:[],dataRequests:[],config:{...L.DEFAULT_CONFIG},suspended:false,
   rewards:{code:'',points:0,history:[],invited:0}};}
 function normaliseState(x){
@@ -42,24 +42,54 @@ function normaliseState(x){
     Object.keys(l).forEach(k=>{if(/paym/i.test(k))delete l[k];});});
   return out;
 }
-function load(){
+/* Multi-account store shared with the customer app: each person who
+   registers on this device has an isolated account. Admin selects which
+   account to manage; config is global. No default/seeded account. */
+let DB=null, selectedAccountId=sessionStorage.getItem('zaka_admin_account')||null;
+function normaliseStore(parsed){
+  if(parsed&&Array.isArray(parsed.accounts)){
+    const store=L.createAccountStore(parsed.config,parsed.settings);
+    store.accounts=parsed.accounts.filter(a=>a&&a.user).map(a=>normaliseState(a));
+    store.accounts.forEach(a=>{if(!a.id)a.id=L.reference('ZK-ACC');a.user.id=a.id;a.config=store.config;});
+    store.session=parsed.session&&store.accounts.some(a=>a.id===parsed.session.accountId)
+      ?{accountId:parsed.session.accountId,locked:parsed.session.locked===true}:null;
+    return store;
+  }
+  const single=normaliseState(parsed||{});
+  const store=L.createAccountStore(single.config,single.settings);
+  if(single.user){single.id=single.id||L.reference('ZK-ACC');single.user.id=single.id;
+    single.config=store.config;store.accounts=[single];}
+  store.session=null;
+  return store;
+}
+function loadStore(){
   try{
     let raw=localStorage.getItem(KEY);
     if(raw==null){
-      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);const legacy=legacyKey?localStorage.getItem(legacyKey):null;
+      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);
+      const legacy=legacyKey?localStorage.getItem(legacyKey):null;
       if(legacy!=null){
-        const migrated=normaliseState(JSON.parse(legacy));
-        localStorage.setItem(KEY,JSON.stringify(migrated));
+        const store=normaliseStore(JSON.parse(legacy));
+        localStorage.setItem(KEY,JSON.stringify(store));
         LEGACY_KEYS.forEach(k=>localStorage.removeItem(k));
-        return migrated;
+        return store;
       }
-      return defaults();
+      return L.createAccountStore();
     }
-    return normaliseState(JSON.parse(raw));
-  }catch{return defaults();}
+    return normaliseStore(JSON.parse(raw));
+  }catch{return L.createAccountStore();}
 }
+function load(){DB=loadStore();
+  let a=DB.accounts.find(x=>x.id===selectedAccountId)||DB.accounts[0]||null;
+  if(a){selectedAccountId=a.id;a.config=DB.config;return a;}
+  const g=defaults();g.config=DB.config;return g;}
 let S = load();
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const save = () => {
+  if(S&&S.id&&S.user){const i=DB.accounts.findIndex(a=>a.id===S.id);
+    if(i>=0)DB.accounts[i]=S;else DB.accounts.push(S);}
+  if(S)DB.config=S.config;
+  localStorage.setItem(KEY, JSON.stringify(DB));
+};
 function toast(m){$('#toastRoot').innerHTML=`<div class="toast">${esc(m)}</div>`;setTimeout(()=>$('#toastRoot').innerHTML='',3400);}
 function pill(s){const c=/^approved$|verified|completed|credited|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
 function notify(t,b){S.notifications.unshift({id:L.reference('ZK-N'),title:t,body:b,read:false,date:new Date().toISOString()});}
@@ -92,7 +122,7 @@ function render(){S=load();const app=$('#app');
   const sumAbs=list=>list.reduce((a,t)=>a+Math.abs(Number(t.amount||0)),0);
   const testDest=L.isTestDestination(S.config.orangeReceivingNumber);
   const stats=[
-    ['Users (this device)',S.user?1:0,'Registered account stored here'],
+    ['Users (this device)',DB.accounts.length,'Separate accounts registered here'],
     ['Loans',loans.length,'All applications'],
     ['Submitted',count('Submitted'),'Awaiting review'],
     ['Under Review',count('Under Review'),'Being assessed'],
@@ -105,7 +135,7 @@ function render(){S=load();const app=$('#app');
       L.formatBWP(sumAbs(byCat('Deposits').filter(t=>t.status==='Verified')))+' credited'],
     ['Withdrawals (completed)',byCat('Withdrawals').filter(t=>t.status==='Completed').length,
       L.formatBWP(sumAbs(byCat('Withdrawals').filter(t=>t.status==='Completed')))+' paid out'],
-    ['User wallet balance',L.formatBWP(S.wallet),'Verified balance'],
+    ['Selected user wallet',L.formatBWP(S.wallet),S.user?S.user.name:'No account selected'],
     ['Transactions',S.transactions.length,'All records'],
     ['Receiving number',S.config.orangeReceivingNumber,testDest?'Test destination — do not send real money':'Configured receiving number'],
   ];
@@ -121,16 +151,17 @@ function render(){S=load();const app=$('#app');
   Loan fee ${esc(S.config.feePercent)}% is shown to customers and <strong>not collected</strong> — fee collection is disabled pending authorisation.</p></div>
   ${testDest?`<div class="notice"><strong>Test destination:</strong> the Orange Money receiving number is <strong>${esc(S.config.orangeReceivingNumber)}</strong>, a test destination. <strong>Do not send real money to this test number.</strong> Configure a verified receiving number below before accepting deposits.</div>`:''}
 
-  <h2>Overview</h2><p class="muted small">Counts from the account data stored on this device.</p>
+  <h2>Overview</h2><p class="muted small">Counts below are for the selected account; users list shows every separate account on this device.</p>
   <div class="grid">${stats.map(([k,v,sub])=>`<div class="card" style="margin:0">
   <div class="muted small">${esc(k)}</div><h2>${esc(v)}</h2><div class="muted small">${esc(sub)}</div></div>`).join('')}</div>
 
-  <div class="card">${sectionHead('Users','Registered account on this device. Identity stays Unverified until verification is completed.')}
-  ${S.user?`<div class="listitem"><div><strong>${esc(S.user.name)}</strong> <span class="pill warn">Identity Unverified</span>
-  <div class="muted small">${esc(L.maskPhone(S.user.phone))} · ${esc(S.user.email||'no email')} · Wallet ${esc(L.formatBWP(S.wallet))}${S.user.orangeNumber?' · Orange '+esc(L.maskPhone(S.user.orangeNumber)):''}</div></div>
-  <span>${S.suspended?pill('Suspended'):pill('Active')}
-  <button class="btn smallbtn ${S.suspended?'':'danger'}" id="suspend">${S.suspended?'Unsuspend':'Suspend'} user</button></span></div>`
-  :'<p class="muted">No registered user yet on this device.</p>'}</div>
+  <div class="card">${sectionHead('Users','Every separate account registered on this device. Select an account to manage its loans, payments, withdrawals and support. Identity stays Unverified until verification is completed.')}
+  ${DB.accounts.length?DB.accounts.map(a=>`<div class="listitem"><div><strong>${esc(a.user.name)}</strong> <span class="pill warn">Identity Unverified</span>${a.id===S.id?' <span class="pill ok">Selected</span>':''}
+  <div class="muted small">${esc(L.maskPhone(a.user.phone))} · ${esc(a.user.email||'no email')} · Wallet ${esc(L.formatBWP(a.wallet))}${a.user.orangeNumber?' · Orange '+esc(L.maskPhone(a.user.orangeNumber)):''}</div></div>
+  <span>${a.suspended?pill('Suspended'):pill('Active')}
+  <button class="btn smallbtn secondary" data-account="${esc(a.id)}">Manage</button>
+  ${a.id===S.id?`<button class="btn smallbtn ${S.suspended?'':'danger'}" id="suspend">${S.suspended?'Unsuspend':'Suspend'} user</button>`:''}</span></div>`).join('')
+  :'<p class="muted">No registered users yet on this device. Accounts appear here when people create them in the customer app.</p>'}</div>
 
   <div class="card">${sectionHead('Loan review','Approve, reject, or move applications to Under Review. Decisions are recorded locally; approval does not credit the wallet or disburse money by itself.')}
   ${loans.length?loans.map((l,i)=>`<div class="listitem"><div><strong>${esc(L.formatBWP(l.amount))}</strong> · ${esc(l.name||'')} · ${esc(l.purpose||'')}
@@ -171,7 +202,7 @@ function render(){S=load();const app=$('#app');
   <form id="replyForm"><label>Reply as Zaka Support<input name="text" required placeholder="Support reply"></label>
   <button class="btn">Send reply</button></form></div>
 
-  <div class="card">${sectionHead('Broadcast notification','Sends an in-app notification to the customer on this device.')}
+  <div class="card">${sectionHead('Broadcast notification','Sends an in-app notification to the selected customer account.')}
   <form id="broadcastForm"><label>Title<input name="title" required value="Zaka update"></label>
   <label>Message<input name="body" required placeholder="Announcement"></label>
   <button class="btn">Send notification</button></form></div>
@@ -233,6 +264,9 @@ function applyVerifiedEffects(t){
 }
 function bind(){
   $('#exit').onclick=()=>{entered=false;sessionStorage.removeItem('zaka_admin');render();};
+  document.querySelectorAll('[data-account]').forEach(b=>b.onclick=()=>{
+    selectedAccountId=b.dataset.account;sessionStorage.setItem('zaka_admin_account',selectedAccountId);
+    selectedLoan=null;render();});
   const sp=$('#suspend');
   if(sp)sp.onclick=()=>{S.suspended=!S.suspended;
     notify(S.suspended?'Account suspended':'Account unsuspended','Please contact support via Help if you need assistance.');
@@ -283,8 +317,18 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=6',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=7',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }
+/* Copy/paste protection (same as customer app). */
+(function(){const sensitive=el=>!!(el&&el.closest&&el.closest('input[type="password"],.pinbox,[data-sensitive]'));
+ const editable=el=>!!(el&&el.closest&&el.closest('input,textarea,select,[contenteditable="true"]'));
+ const block=e=>e.preventDefault();
+ document.addEventListener('copy',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+ document.addEventListener('cut',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+ document.addEventListener('paste',e=>{if(sensitive(e.target))block(e);});
+ document.addEventListener('contextmenu',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+ document.addEventListener('selectstart',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+ document.addEventListener('dragstart',e=>{if(!editable(e.target))block(e);});})();
 render();

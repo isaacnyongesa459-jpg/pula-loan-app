@@ -18,7 +18,7 @@ let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {},
     loanStep = 1, loanData = {}, currentLoanId = null, depositDraft = null,
     withdrawDraft = null, legalDoc = 'terms', pendingIntent = null;
 
-function defaults(){return {user:null,pin:null,password:null,locked:false,suspended:false,
+function defaults(){return {id:null,user:null,pin:null,password:null,locked:false,suspended:false,
  wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],goals:[],accounts:[],
  favourites:[],notifications:[],support:[],dataRequests:[],
  rewards:{code:'',points:0,history:[],invited:0},
@@ -52,25 +52,64 @@ function normaliseState(x){
     Object.keys(l).forEach(k=>{if(/paym/i.test(k))delete l[k];});});
   return out;
 }
-function load(){
+/* Multi-account store: several people can register separate accounts on
+   this device, each isolated. There is NO seeded/default account and no
+   auto-login: an account exists only when a person creates it, and logout
+   clears the session so the next person can log in or create an account. */
+let DB=null;
+function guestState(){const g=defaults();g.config=DB?DB.config:{...L.DEFAULT_CONFIG};
+  if(DB&&DB.settings)g.settings={...g.settings,...DB.settings};return g;}
+function normaliseStore(parsed){
+  if(parsed&&Array.isArray(parsed.accounts)){
+    const store=L.createAccountStore(parsed.config,parsed.settings);
+    store.accounts=parsed.accounts.filter(a=>a&&a.user).map(a=>normaliseState(a));
+    store.accounts.forEach(a=>{if(!a.id)a.id=L.reference('ZK-ACC');a.user.id=a.id;a.config=store.config;});
+    store.session=parsed.session&&store.accounts.some(a=>a.id===parsed.session.accountId)
+      ?{accountId:parsed.session.accountId,locked:parsed.session.locked===true}:null;
+    return store;
+  }
+  // Earlier single-account shape: keep that person's account, but do NOT
+  // log them in by default — they log in with their own number and PIN,
+  // and anyone else can create their own separate account.
+  const single=normaliseState(parsed||{});
+  const store=L.createAccountStore(single.config,single.settings);
+  if(single.user){single.id=single.id||L.reference('ZK-ACC');single.user.id=single.id;
+    single.config=store.config;single.locked=false;store.accounts=[single];}
+  store.session=null;
+  return store;
+}
+function loadStore(){
   try{
     let raw=localStorage.getItem(KEY);
     if(raw==null){
-      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);const legacy=legacyKey?localStorage.getItem(legacyKey):null;
-      if(legacy!=null){ // one-time continuity migration to zaka_v1
-        const migrated=normaliseState(JSON.parse(legacy));
-        localStorage.setItem(KEY,JSON.stringify(migrated));
+      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);
+      const legacy=legacyKey?localStorage.getItem(legacyKey):null;
+      if(legacy!=null){
+        const store=normaliseStore(JSON.parse(legacy));
+        localStorage.setItem(KEY,JSON.stringify(store));
         LEGACY_KEYS.forEach(k=>localStorage.removeItem(k));
-        return migrated;
+        return store;
       }
-      return defaults();
+      return L.createAccountStore();
     }
-    return normaliseState(JSON.parse(raw));
-  }catch{return defaults();}
+    return normaliseStore(JSON.parse(raw));
+  }catch{return L.createAccountStore();}
 }
+function activeAccount(){return L.sessionAccount(DB);}
+function load(){DB=loadStore();const a=activeAccount();
+  if(a){a.locked=!!DB.session.locked;a.config=DB.config;return a;}
+  return guestState();}
 let S = load();
-function save(){localStorage.setItem(KEY,JSON.stringify(S));}
-function reload(){S=load();}
+function save(){
+  if(S&&S.id&&S.user){
+    const i=DB.accounts.findIndex(a=>a.id===S.id);
+    if(i>=0)DB.accounts[i]=S;else DB.accounts.push(S);
+  }
+  if(S){DB.config=S.config;DB.settings=S.settings;}
+  localStorage.setItem(KEY,JSON.stringify(DB));
+}
+function reload(){const keep=S;S=load();if(keep&&S&&keep.id&&keep.id===S.id){/* fresh copy from storage */}}
+function isLoggedIn(){return !!(DB.session&&activeAccount()&&!DB.session.locked);}
 function toast(m){$('#toastRoot').innerHTML=`<div class="toast">${esc(m)}</div>`;setTimeout(()=>$('#toastRoot').innerHTML='',3800);}
 function modal(html){$('#modalRoot').innerHTML=`<div class="modal-back" data-action="modal-back"><div class="modal" role="dialog" aria-modal="true">${html}<button class="btn secondary" data-action="close-modal">Close</button></div></div>`;}
 function closeModal(){$('#modalRoot').innerHTML='';}
@@ -125,7 +164,7 @@ function pendingModal(title,ref,amount,extra){
 const NAV=[['home','⌂','Home'],['loans','▣','Loans'],['wallet','◉','Wallet'],['transactions','🧾','Transactions'],['profile','👤','Profile']];
 function renderNav(){
   const nav=$('#bottomNav');
-  const show=S.user&&!S.locked&&!['welcome','register','login','forgot','legal'].includes(view);
+  const show=isLoggedIn()&&!['welcome','register','login','forgot','legal'].includes(view);
   nav.hidden=!show;
   nav.innerHTML=NAV.map(([v,ic,label])=>`<button class="${view===v?'active':''}" data-action="nav" data-view="${v}" aria-label="${label}"${view===v?' aria-current="page"':''}><span aria-hidden="true">${ic}</span>${label}</button>`).join('');
 }
@@ -136,8 +175,9 @@ function render(){reload();renderNav();const app=$('#app');
     loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,
     accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,
     settings:vSettings,wallet:vWallet,deposit:vDeposit,withdraw:vWithdraw,education:vEducation,about:vAbout};
-  if(S.user&&S.locked&&!['login','forgot','welcome','legal'].includes(view))view='login';
-  if(!S.user&&!['welcome','register','login','forgot','legal'].includes(view))view='welcome';
+  const publicViews=['welcome','register','login','forgot','legal','education','about'];
+  if(DB.session&&DB.session.locked&&!publicViews.includes(view))view='login';
+  if(!isLoggedIn()&&!publicViews.includes(view))view='welcome';
   app.className='wrap'+(['welcome','legal','education','about'].includes(view)?' wide':'');
   document.documentElement.dataset.theme=S.settings.theme==='dark'?'dark':'light';
   app.innerHTML=(views[view]||vWelcome)();bindForms();
@@ -192,12 +232,12 @@ const LEGAL={
 };
 function legalLinks(){return Object.entries(LEGAL).map(([k,v])=>`<a href="#" data-action="legal" data-doc="${k}">${v.title}</a>`).join(' · ');}
 function vLegal(){const doc=LEGAL[legalDoc]||LEGAL.terms;
-  return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a>${S.user?'<a href="#" data-action="nav" data-view="help">Help</a>':''}</div></nav>
+  return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a>${isLoggedIn()?'<a href="#" data-action="nav" data-view="help">Help</a>':''}</div></nav>
   <div class="card legal"><h1>${doc.title}</h1>${doc.body}
   ${licensingDisclosure()}
   <p class="muted small">Zaka (operated by Zaka Company Limited) · Republic of Botswana · <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified.</p></div>
   <div class="card"><h3>All policies</h3><p>${legalLinks()}</p>
-  <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'help':'welcome'}">Back</button></div>`;}
+  <button class="btn secondary" data-action="nav" data-view="${isLoggedIn()?'help':'welcome'}">Back</button></div>`;}
 
 /* ---------- Homepage / auth ---------- */
 function vWelcome(){
@@ -205,15 +245,17 @@ function vWelcome(){
   return `<nav class="topnav">${logo()}<div class="links">
    <a class="hide-sm" href="#how">How Zaka Works</a><a class="hide-sm" href="#services">Services</a>
    <a class="hide-sm" href="#security">Security</a><a class="hide-sm" href="#faq">FAQ</a>
-   ${S.user?`<a href="#" data-action="nav" data-view="login">Login</a>`:`<a href="#" data-action="nav" data-view="login">Login</a>
-   <button class="btn smallbtn" data-action="nav" data-view="register">Create an Account</button>`}
+   <a href="#" data-action="nav" data-view="login">Login</a>
+   <button class="btn smallbtn" data-action="nav" data-view="register">Create an Account</button>
   </div></nav>
   <section class="hero">${photo('gaborone','hero-photo')}<div class="hero-copy"><div class="tagline">Your Money. Your Opportunities.</div>
    <h1>Financial Opportunities Made Simple.</h1>
    <p>Zaka brings loans, a wallet, transfers, bill payments, airtime and savings goals together in one clear app for Botswana — with every fee shown up front and every payment verified before your balance changes.</p>
    <div class="cta"><button class="btn" data-action="apply-loan">Apply for a Loan</button>
-   ${S.user?`<button class="btn secondary" data-action="nav" data-view="login">Login with PIN</button>`
-           :`<button class="btn secondary" data-action="nav" data-view="register">Create an Account</button>`}</div>
+   <button class="btn secondary" data-action="nav" data-view="login">Login</button>
+   <button class="btn secondary" data-action="nav" data-view="register">Create an Account</button>
+   ${isLoggedIn()?`<button class="btn secondary" data-action="nav" data-view="home">Continue as ${esc(S.user.name.split(' ')[0])}</button>`:''}</div>
+   <p class="small">Different people can use Zaka on this device — log out, then the next person logs in or creates their own account.</p>
    <p class="small">New accounts start with a balance of P0.00.</p>
   </div></section><div class="flag-stripe" aria-hidden="true"></div>
   ${licensingDisclosure()}
@@ -246,7 +288,7 @@ function vWelcome(){
   <footer class="footer">${logo()}
    <div class="cols"><div><strong>Zaka</strong><br>Your Money. Your Opportunities.<br>Zaka (operated by Zaka Company Limited)<br>Jurisdiction: Republic of Botswana<br><a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></div>
    <div><strong>Legal</strong><br>${legalLinks()}</div>
-   <div><strong>Support</strong><br>${S.user?'<a href="#" data-action="nav" data-view="help">Help & customer care</a><br>':''}<a href="#" data-action="legal" data-doc="support">Customer Support Policy</a><br>Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></div></div>
+   <div><strong>Support</strong><br>${isLoggedIn()?'<a href="#" data-action="nav" data-view="help">Help & customer care</a><br>':''}<a href="#" data-action="legal" data-doc="support">Customer Support Policy</a><br>Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a></div></div>
    <p>Licensing status has not been independently verified — see the disclosure above. Nothing here is a claim that Zaka is licensed, insured, or affiliated or in partnership with Orange Money.</p>
   </footer>`;
 }
@@ -255,7 +297,7 @@ function vRegister(){const promo=S.config.promoEnabled;
   <p class="muted">Your new Zaka account starts with a balance of <strong>P0.00</strong>.${promo?` A joining reward of <strong>${L.formatBWP(S.config.promoAmount)}</strong> is currently enabled and will be credited on registration.`:' No joining reward is currently enabled.'}</p>
   <form id="registerForm">
   ${field('Full name','name','text','','required autocomplete="name" placeholder="Your full name"')}
-  ${field('Phone (+267)','phone','tel','+267','required inputmode="tel" autocomplete="tel"')}
+  ${field('Phone (+267)','phone','tel','','required inputmode="tel" autocomplete="tel" placeholder="+267 7X XXX XXX"')}
   ${field('Email','email','email','','required autocomplete="email" placeholder="you@example.com"')}
   <label>Password<span class="hint">At least 8 characters. Stored as a salted hash on this device; server authentication applies when deployed.</span>
   <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
@@ -263,26 +305,29 @@ function vRegister(){const promo=S.config.promoEnabled;
   <label>Create 4-digit PIN<span class="hint">Used to log in and confirm sensitive changes. Never share it.</span>
   <input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
   <label>Confirm 4-digit PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
-  ${field('Orange Money number (+267)','orangeNumber','tel','+267','required inputmode="tel"')}
+  ${field('Orange Money number (+267)','orangeNumber','tel','','required inputmode="tel" placeholder="+267 7X XXX XXX"')}
   ${field('Orange Money account holder name','orangeHolder','text','','required placeholder="Name on the Orange Money account"')}
   <div class="switch"><span class="small">I agree to the <a href="#" data-action="legal" data-doc="terms">Terms and Conditions</a> and <a href="#" data-action="legal" data-doc="privacy">Privacy Policy</a>.</span>
   <input type="checkbox" name="agree" required aria-label="Agree to terms"></div>
   <button class="btn">Create an Account</button></form>
+  <button class="btn secondary" data-action="nav" data-view="login">Already have an account? Login</button>
   <button class="btn secondary" data-action="nav" data-view="welcome">Back</button>
   <p class="muted small">Zaka (operated by Zaka Company Limited) · Republic of Botswana · ${emailLink()}</p>
   <p class="muted small">Your identity will be shown as Unverified until identity verification is completed.</p>`;}
-function vLogin(){if(!S.user)return `${logo()}<h1>Login</h1><p class="muted">No Zaka account on this device yet.</p>
-  <button class="btn" data-action="nav" data-view="register">Create an Account</button>
-  <button class="btn secondary" data-action="nav" data-view="welcome">Back to home</button>`;
-  return `${logo()}<h1>Welcome back, ${esc(S.user.name.split(' ')[0])}</h1>
-  <p class="muted">Enter your 4-digit PIN. ${esc(L.maskPhone(S.user.phone))}</p>
-  <form id="loginForm"><div class="pinrow">${[0,1,2,3].map(i=>`<input class="pinbox" name="p${i}" type="password" inputmode="numeric" maxlength="1" aria-label="PIN digit ${i+1}">`).join('')}</div>
+function vLogin(){
+  return `${logo()}<h1>Login</h1>
+  <p class="muted">Enter your own phone number or email and your 4-digit PIN. Each person logs in with their own account.</p>
+  <form id="loginForm">
+  ${field('Phone (+267) or email','identifier','text','','required autocomplete="username" placeholder="+267 7X XXX XXX or you@example.com"')}
+  <label>4-digit PIN</label>
+  <div class="pinrow">${[0,1,2,3].map(i=>`<input class="pinbox" name="p${i}" type="password" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit ${i+1}">`).join('')}</div>
   <button class="btn">Login</button></form>
   <button class="btn ghost" data-action="nav" data-view="forgot">Forgot PIN?</button>
+  <button class="btn secondary" data-action="nav" data-view="register">Create an Account</button>
   <button class="btn secondary" data-action="nav" data-view="welcome">Back to home</button>`;}
 function vForgot(){return `${logo()}<h1>Forgot PIN</h1>
   <div class="notice">Honest recovery note: <strong>no SMS code is sent</strong> and no identity check is performed by this screen. On this device only, you can set a new PIN if the phone and email match the account stored here. Secure account recovery through the server applies when deployed; if you cannot recover access, contact support — see the <a href="#" data-action="legal" data-doc="support">Customer Support Policy</a>.</div>
-  <form id="forgotForm">${field('Phone (+267)','phone','tel',S.user?.phone||'+267','required')}
+  <form id="forgotForm">${field('Phone (+267)','phone','tel','','required placeholder="+267 7X XXX XXX"')}
   ${field('Email on the account','email','email','','required')}
   <label>New 4-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
   <label>Confirm new PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
@@ -403,7 +448,7 @@ function vTransfer(){
   <p class="muted">Request a transfer to an Orange Money number. Requests are recorded as <strong>Pending Verification</strong> — no money moves and your balance does not change until the transfer is verified.</p>
   <div class="card"><p>Available verified balance: <strong>${L.formatBWP(S.wallet)}</strong></p>
   <form id="transferForm"><label>Saved beneficiary<select name="beneficiary"><option value="">Choose saved beneficiary…</option>${favs}</select></label>
-  ${field('Recipient Orange Money number (+267)','number','tel',transferDraft.number||'+267','required')}
+  ${field('Recipient Orange Money number (+267)','number','tel',transferDraft.number||'','required placeholder="+267 7X XXX XXX"')}
   ${field('Amount (P)','amount','number',transferDraft.amount||'','required min="1" step="0.01"')}
   ${field('Description','description','text',transferDraft.description||'','placeholder="Optional"')}
   <button class="btn">Review transfer request</button></form></div>`;}
@@ -457,7 +502,7 @@ function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
    <label>Marital status<select name="marital">${['Single','Married','Divorced','Widowed','Prefer not to say'].map(o=>`<option ${d.marital===o?'selected':''}>${o}</option>`).join('')}</select></label>`;
   else if(loanStep===2)body=`<h2>Omang information</h2>
    <div class="notice"><strong>Identity Unverified.</strong> Your Omang number is recorded for assessment and stored masked in profile views. It is not shown as verified until identity verification is completed.</div>
-   ${loanField('Omang number','omang','text',d.omang??u.omang??'','','inputmode="numeric" autocomplete="off"')}`;
+   ${loanField('Omang number','omang','text',d.omang??u.omang??'','','inputmode="numeric" autocomplete="off" data-sensitive="1"')}`;
   else if(loanStep===3)body=`<h2>Employment & income</h2><p class="muted">Used to assess your application.</p>
    <label>Employment status<select name="employmentStatus">${['Employed','Self-employed','Unemployed','Student','Other'].map(o=>`<option ${d.employmentStatus===o?'selected':''}>${o}</option>`).join('')}</select></label>
    ${loanField('Employer name','employer','text',d.employer||'')}
@@ -567,7 +612,7 @@ function vRewards(){if(!S.rewards.code){S.rewards.code='ZK-'+initials(S.user.nam
   <div class="card wallet"><span class="muted">Reward points (verified)</span><h1>${S.rewards.points}</h1>
   <p>Verified invites: ${S.rewards.invited} · Reward per verified invite: ${S.config.rewardAmount} points</p></div>
   <div class="card"><h3>Your invitation code</h3><h2>${esc(S.rewards.code)}</h2>
-  <button class="btn" data-action="copy-code">Copy invitation code</button>
+  <p class="muted small">Share this code with the person you invite — they type it in their own account.</p>
   <button class="btn secondary" data-action="invite">Record an invite for verification</button></div>
   <div class="card"><h3>Redeem a code</h3>
   <form id="redeemForm">${field('Invitation / reward code','code','text','','required placeholder="Enter code"')}
@@ -611,7 +656,7 @@ function vAccounts(){const reg=registeredOrange();
   <button class="btn smallbtn danger" data-action="account-delete" data-i="${i}">Delete</button></span></div>`).join('')
   :'<p class="muted">No mobile money accounts yet.</p>'}
   <form id="accountForm">${field('Label','label','text','','required placeholder="e.g. My Orange Money"')}
-  ${field('Number (+267)','number','tel','+267','required')}${field('Holder name','holder','text',S.user.name)}
+  ${field('Number (+267)','number','tel','','required placeholder="+267 7X XXX XXX"')}${field('Holder name','holder','text',S.user.name)}
   <button class="btn">Add account</button></form></div>
   <div class="card"><h2>Favourite recipients</h2>
   ${S.favourites.length?S.favourites.map((f,i)=>`<div class="listitem"><div><strong>${esc(f.name)}</strong>
@@ -621,7 +666,7 @@ function vAccounts(){const reg=registeredOrange();
   <button class="btn smallbtn danger" data-action="fav-delete" data-i="${i}">Delete</button></span></div>`).join('')
   :'<p class="muted">No favourites yet. Favourites appear in Transfer.</p>'}
   <form id="favForm">${field('Favourite name','name','text','','required')}
-  ${field('Number (+267)','number','tel','+267','required')}<button class="btn">Add favourite</button></form></div>
+  ${field('Number (+267)','number','tel','','required placeholder="+267 7X XXX XXX"')}<button class="btn">Add favourite</button></form></div>
   <div class="card"><h2>Bank account</h2>
   <div class="notice"><strong>Not available.</strong> Zaka does not offer a bank account in this app, and its licensing status has not been independently verified. Your wallet balance is a Zaka account balance, not a bank deposit.</div></div>`;}
 function vTx(){const cats=['All',...L.TX_CATEGORIES];
@@ -697,7 +742,7 @@ function vEducation(){return `${header? '' : ''}<h1>Financial education</h1>
     ['gaborone','Personal financial management','Track income and spending weekly, prioritise essentials, and review your plan every month.']]
   .map(([k,t,d])=>`<div class="edu-card">${photo(k)}<div><h3>${t}</h3><p class="muted">${d}</p></div></div>`).join('')}
  </div>
- <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'home':'welcome'}">Back</button>`;}
+ <button class="btn secondary" data-action="nav" data-view="${isLoggedIn()?'home':'welcome'}">Back</button>`;}
 function vAbout(){return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a></div></nav>
  <h1>About Zaka</h1><div class="flag-stripe" aria-hidden="true"></div>
  ${photoCard('flag','Proudly Botswana','Built for Botswana citizens, in Botswana Pula (BWP).')}
@@ -708,7 +753,7 @@ function vAbout(){return `<nav class="topnav">${logo()}<div class="links"><a hre
  <div class="card"><h2>Contact & policies</h2><p class="muted"><strong>Zaka (operated by Zaka Company Limited)</strong><br>Jurisdiction: Republic of Botswana<br>Official contact email: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a><br>Your Money. Your Opportunities.</p>
  <p>${legalLinks()}</p>
  <p class="muted small">Zaka does not claim to be a licensed financial institution. Licensing status has not been independently verified and no licence details are stated here — see the disclosure in our terms. Zaka does not claim an official partnership or affiliation with Orange Money. Photography credits: see IMAGE-CREDITS.md in the project repository.</p>
- <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'profile':'welcome'}">Back</button></div>`;}
+ <button class="btn secondary" data-action="nav" data-view="${isLoggedIn()?'profile':'welcome'}">Back</button></div>`;}
 
 /* ---------- Forms & actions ---------- */
 function amountModal(title,action,label='Amount (P)'){
@@ -733,15 +778,23 @@ function bindForms(){
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
     if(!L.isBotswanaPhone(d.orangeNumber))return toast('Enter a registered Orange Money number: +267 + 8 digits');
     if(!d.orangeHolder?.trim())return toast('Enter the Orange Money account holder name');
+    if(L.isDuplicateAccount(DB.accounts,d.phone,d.email))
+      return toast('An account with this phone number or email already exists. Please login instead.');
     const pinSalt=Math.random().toString(36).slice(2,12),pwSalt=Math.random().toString(36).slice(2,12);
-    S.user={name:d.name.trim(),phone:L.normalisePhone(d.phone),email:d.email.trim(),
+    const account=defaults();
+    account.id=L.reference('ZK-ACC');account.config=DB.config;
+    if(DB.settings)account.settings={...account.settings,...DB.settings};
+    account.user={id:account.id,name:d.name.trim(),phone:L.normalisePhone(d.phone),email:d.email.trim(),
       username:d.name.trim().toLowerCase().replace(/[^a-z]+/g,'.'),dob:'',omang:'',
       orangeNumber:L.normalisePhone(d.orangeNumber),orangeHolder:d.orangeHolder.trim(),
       identityStatus:'Unverified',joiningRewardGranted:false};
-    S.pin=L.pinHashFormat(await hashSecret(d.pin,pinSalt),pinSalt);
-    S.password=L.pinHashFormat(await hashSecret(d.password,pwSalt),pwSalt);
-    S.locked=false;S.wallet=0;S.loanBalance=0;S.savings=0;S.transactions=[];S.loans=[];
-    S.accounts=[{label:'Orange Money',number:S.user.orangeNumber,holder:S.user.orangeHolder,primary:true}];
+    account.pin=L.pinHashFormat(await hashSecret(d.pin,pinSalt),pinSalt);
+    account.password=L.pinHashFormat(await hashSecret(d.password,pwSalt),pwSalt);
+    account.locked=false;account.wallet=0;account.loanBalance=0;account.savings=0;
+    account.accounts=[{label:'Orange Money',number:account.user.orangeNumber,holder:account.user.orangeHolder,primary:true}];
+    const added=L.addAccount(DB,account);
+    if(!added.ok)return toast(added.error);
+    L.startSession(DB,account.id);S=account;
     // Joining reward ONLY if an admin has enabled the promotion.
     const w=walletAdapter();
     const reward=L.grantJoiningReward(w,S.config.promoAmount,S.config.promoEnabled===true);
@@ -752,20 +805,25 @@ function bindForms(){
     if(pendingIntent==='loanApply'){pendingIntent=null;loanStep=1;go('loanApply');}else go('home');});
 
   on('#loginForm',async e=>{e.preventDefault();const d=formData(e.target);
-    const pin=[d.p0,d.p1,d.p2,d.p3].join(''),parsed=L.parsePinHash(S.pin);
-    if(!parsed)return toast('No PIN set on this device');
+    const pin=[d.p0,d.p1,d.p2,d.p3].join('');
+    const account=L.findAccount(DB.accounts,d.identifier);
+    if(!account)return toast('No Zaka account found for that phone number or email. Create an account instead.');
+    const parsed=L.parsePinHash(account.pin);
+    if(!parsed)return toast('No PIN set for this account');
     if(await hashSecret(pin,parsed.salt)!==parsed.hash)return toast('Incorrect PIN');
-    S.locked=false;save();toast('Welcome back to Zaka');
+    L.startSession(DB,account.id);account.locked=false;account.config=DB.config;S=account;
+    save();toast('Welcome back to Zaka, '+account.user.name.split(' ')[0]);
     if(pendingIntent==='loanApply'){pendingIntent=null;loanStep=1;go('loanApply');}else go('home');});
 
   on('#forgotForm',async e=>{e.preventDefault();const d=formData(e.target);
-    if(!S.user||L.normalisePhone(d.phone)!==S.user.phone||
-       (d.email||'').trim().toLowerCase()!==(S.user.email||'').toLowerCase())
-      return toast('Phone and email do not match the account on this device. No SMS code has been sent.');
+    const account=L.findAccount(DB.accounts,d.phone);
+    if(!account||(d.email||'').trim().toLowerCase()!==(account.user.email||'').toLowerCase())
+      return toast('Phone and email do not match an account on this device. No SMS code has been sent.');
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
     const salt=Math.random().toString(36).slice(2,12);
-    S.pin=L.pinHashFormat(await hashSecret(d.pin,salt),salt);S.locked=false;save();
-    toast('New PIN set on this device');go('home');});
+    account.pin=L.pinHashFormat(await hashSecret(d.pin,salt),salt);
+    L.clearSession(DB);S=guestState();save();
+    toast('New PIN set — please login with your number and new PIN');go('login');});
 
   on('#depositForm',e=>{e.preventDefault();const d=formData(e.target),amt=Number(d.amount);
     if(S.suspended)return toast('Account suspended — contact support');
@@ -877,7 +935,11 @@ function bindForms(){
     notify(type+' pending verification',`${L.formatBWP(a)} · Reference ${t.id}`);
     save();render();pendingModal(type+' submitted for verification',t.id,a);});
 
-  on('#editProfileForm',e=>{e.preventDefault();Object.assign(S.user,formData(e.target));
+  on('#editProfileForm',e=>{e.preventDefault();const d=formData(e.target);
+    const others=DB.accounts.filter(a=>a.id!==S.id);
+    if(L.isDuplicateAccount(others,d.phone,d.email))
+      return toast('That phone number or email belongs to another Zaka account on this device.');
+    Object.assign(S.user,d);if(d.phone)S.user.phone=L.normalisePhone(d.phone);
     save();closeModal();render();toast('Profile updated');});
   on('#changePinForm',async e=>{e.preventDefault();const d=formData(e.target),p=L.parsePinHash(S.pin);
     if(await hashSecret(d.current,p.salt)!==p.hash)return toast('Current PIN incorrect');
@@ -905,7 +967,7 @@ document.addEventListener('click',async e=>{
   const a=el.dataset.action,i=Number(el.dataset.i);
   if(a==='legal'){e.preventDefault();legalDoc=el.dataset.doc||'terms';closeModal();go('legal');}
   else if(a==='apply-loan'){pendingIntent='loanApply';
-    if(!S.user)go('register');else if(S.locked)go('login');else{pendingIntent=null;loanStep=1;go('loanApply');}}
+    if(!isLoggedIn())go(DB.accounts.length?'login':'register');else{pendingIntent=null;loanStep=1;go('loanApply');}}
   else if(a==='nav'){if(el.dataset.view==='loanApply'&&view!=='loanApply'&&!Object.keys(loanData).length)loanStep=1;
     closeModal();go(el.dataset.view);}
   else if(a==='close-modal'||(a==='modal-back'&&e.target===el))closeModal();
@@ -957,8 +1019,6 @@ document.addEventListener('click',async e=>{
     field('Amount (P)','amount','number','','required min="1"')+
     '<p class="muted small">Recorded as Pending Verification — balances update only after verification.</p>',
     'Submit for verification');$('#goalAddForm').dataset.i=i;}
-  else if(a==='copy-code'){try{await navigator.clipboard.writeText(S.rewards.code);toast('Invitation code copied');}
-    catch{toast('Code: '+S.rewards.code);}}
   else if(a==='invite'){
     S.rewards.history.unshift({label:'Invite submitted',points:0,status:'Pending Verification',date:new Date().toISOString()});
     const t=addTx('Invite submitted','Rewards',0,'Pending Verification',
@@ -968,7 +1028,7 @@ document.addEventListener('click',async e=>{
   else if(a==='edit-profile'){const u=S.user;
     simpleFormModal('Edit profile','editProfileForm',
     field('Full name','name','text',u.name,'required')+field('Username','username','text',u.username||'')+
-    field('Date of birth','dob','date',u.dob||'')+field('Omang','omang','text',u.omang||'')+
+    field('Date of birth','dob','date',u.dob||'')+field('Omang','omang','text',u.omang||'','data-sensitive="1" autocomplete="off"')+
     field('Email','email','email',u.email||'')+field('Phone','phone','tel',u.phone),'Save profile');}
   else if(a==='account-primary'){S.accounts.forEach((x,j)=>x.primary=j===i);save();render();}
   else if(a==='account-delete'){S.accounts.splice(i,1);
@@ -1011,8 +1071,11 @@ document.addEventListener('click',async e=>{
     '<label>New PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" required></label>'+
     '<label>Confirm new PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" required></label>',
     'Change PIN');
-  else if(a==='lock'){S.locked=true;save();go('login');toast('Locked');}
-  else if(a==='logout'){S.locked=true;save();go('welcome');toast('Logged out');}
+  else if(a==='lock'){if(DB.session)DB.session.locked=true;S.locked=true;save();go('login');toast('Locked — login with your number and PIN');}
+  else if(a==='logout'){L.clearSession(DB);
+    transferDraft={};loanData={};loanStep=1;currentLoanId=null;depositDraft=null;withdrawDraft=null;pendingIntent=null;txFilter='All';
+    S=guestState();save();closeModal();go('welcome');
+    toast('Logged out — login or create an account');}
 });
 
 if('serviceWorker' in navigator){
@@ -1023,9 +1086,25 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=6',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=7',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }
-view=S.user?(S.locked?'login':'home'):'welcome';
+/* Copy/paste protection: app text cannot be selected/copied, long-press
+   menus are blocked, and PIN/password/Omang fields block copy, cut and
+   paste. Normal editable inputs still allow typing and pasting. */
+function installCopyProtection(){
+  const sensitive=el=>!!(el&&el.closest&&el.closest(
+    'input[type="password"],.pinbox,[data-sensitive]'));
+  const editable=el=>!!(el&&el.closest&&el.closest('input,textarea,select,[contenteditable="true"]'));
+  const block=e=>{e.preventDefault();};
+  document.addEventListener('copy',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+  document.addEventListener('cut',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+  document.addEventListener('paste',e=>{if(sensitive(e.target))block(e);});
+  document.addEventListener('contextmenu',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+  document.addEventListener('selectstart',e=>{if(sensitive(e.target)||!editable(e.target))block(e);});
+  document.addEventListener('dragstart',e=>{if(!editable(e.target))block(e);});
+}
+installCopyProtection();
+view='welcome';
 render();

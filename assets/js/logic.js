@@ -206,10 +206,57 @@
     return { ok: true, transaction: t, balance: w.balance };
   }
 
+  /* --- Multi-account local store helpers (pure, testable) ---
+     Several people can register separate accounts on one device. There is
+     no seeded/default account: accounts exist only when a person creates
+     one, each account's data is isolated, and logout clears the session
+     so the next person can log in or create their own account. */
+  function accountIdentifier(value) {
+    var v = String(value == null ? '' : value).trim().toLowerCase();
+    if (!v) return '';
+    if (v.indexOf('@') !== -1) return v;
+    var digits = v.replace(/[\s-]/g, '');
+    return isBotswanaPhone(digits) ? normalisePhone(digits) : v;
+  }
+  function findAccount(accounts, identifier) {
+    var id = accountIdentifier(identifier);
+    if (!id) return null;
+    return (accounts || []).find(function (a) {
+      var u = (a && a.user) || {};
+      return accountIdentifier(u.phone) === id || accountIdentifier(u.email) === id;
+    }) || null;
+  }
+  function isDuplicateAccount(accounts, phone, email) {
+    return !!(findAccount(accounts, phone) || (email && findAccount(accounts, email)));
+  }
+  function createAccountStore(config, settings) {
+    return { version: 2, accounts: [], session: null,
+      config: Object.assign({}, DEFAULT_CONFIG, config || {}),
+      settings: settings || null };
+  }
+  function addAccount(store, account) {
+    if (!account || !account.user) return { ok: false, error: 'Account details are required.' };
+    if (isDuplicateAccount(store.accounts, account.user.phone, account.user.email))
+      return { ok: false, error: 'An account with this phone number or email already exists. Please log in instead.' };
+    store.accounts.push(account);
+    return { ok: true, account: account };
+  }
+  function startSession(store, accountId) {
+    store.session = { accountId: accountId, locked: false };
+    return store.session;
+  }
+  function clearSession(store) { store.session = null; return store; }
+  function sessionAccount(store) {
+    if (!store || !store.session) return null;
+    return (store.accounts || []).find(function (a) { return a.id === store.session.accountId; }) || null;
+  }
+
   return { DEFAULT_CONFIG, feeBreakdown, mask, maskPhone, reference, isValidPin,
     pinHashFormat, parsePinHash, isBotswanaPhone, normalisePhone, formatBWP, formatMoney,
     isTestDestination, savingsProjection, TX_CATEGORIES, LOAN_STATUSES, walletBreakdown,
     validateWithdrawal, validatePayment, paymentOutcome, createWallet, recordTx,
     grantJoiningReward, requestDeposit, requestWithdrawal, requestPayment,
-    verifyTransaction, processWithdrawal, rejectTransaction };
+    verifyTransaction, processWithdrawal, rejectTransaction,
+    accountIdentifier, findAccount, isDuplicateAccount, createAccountStore,
+    addAccount, startSession, clearSession, sessionAccount };
 });

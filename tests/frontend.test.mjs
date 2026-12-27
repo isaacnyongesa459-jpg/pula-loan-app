@@ -31,7 +31,7 @@ test('Zaka branding and company details everywhere', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v6/);
+  assert.match(read('service-worker.js'), /zaka-v7/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -236,15 +236,76 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(sw, /skipWaiting/);
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     const js = read(f);
-    assert.ok(js.includes("register('service-worker.js?v=6',{updateViaCache:'none'})"), f);
+    assert.ok(js.includes("register('service-worker.js?v=7',{updateViaCache:'none'})"), f);
     assert.ok(js.includes('reg.update()'), f);
     assert.ok(js.includes("'controllerchange'"), f);
     assert.ok(js.includes('swReloaded'), f);
   }
   for (const f of ['index.html', 'admin.html', 'offline.html'])
-    assert.ok(read(f).includes('assets/css/app.css?v=6'), f);
-  assert.ok(read('index.html').includes('assets/js/app.js?v=6'));
-  assert.ok(read('index.html').includes('assets/js/logic.js?v=6'));
-  assert.ok(read('admin.html').includes('assets/js/admin.js?v=6'));
-  assert.ok(read('admin.html').includes('assets/js/logic.js?v=6'));
+    assert.ok(read(f).includes('assets/css/app.css?v=7'), f);
+  assert.ok(read('index.html').includes('assets/js/app.js?v=7'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=7'));
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=7'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=7'));
+});
+
+test('multi-account: separate people, isolation, logout clears session, no default', () => {
+  const store = L.createAccountStore();
+  assert.deepEqual(store.accounts, []); // no seeded/default account
+  assert.equal(store.session, null);    // nobody logged in by default
+  const mk = (id, name, phone, email) => ({ id, user: { id, name, phone, email },
+    wallet: 0, transactions: [], loans: [] });
+  const a = mk('ZK-ACC-A', 'Person A', '+26771234567', 'a@example.com');
+  const b = mk('ZK-ACC-B', 'Person B', '+26772345678', 'b@example.com');
+  assert.equal(L.addAccount(store, a).ok, true);
+  // Same phone/email cannot register twice; login instead.
+  assert.equal(L.addAccount(store, mk('X', 'Copy', '71234567', 'other@example.com')).ok, false);
+  assert.equal(L.addAccount(store, mk('Y', 'Copy', '+26779999999', 'A@EXAMPLE.COM')).ok, false);
+  // Person A logs in, uses the app; Person B is unaffected.
+  L.startSession(store, a.id);
+  assert.equal(L.sessionAccount(store).user.name, 'Person A');
+  a.wallet = 500; a.transactions.push({ id: 'ZK-1', amount: 500 });
+  // Logout fully clears the session -> welcome with Login + Create Account.
+  L.clearSession(store);
+  assert.equal(store.session, null);
+  assert.equal(L.sessionAccount(store), null);
+  // A different person creates their own account on the same device.
+  assert.equal(L.addAccount(store, b).ok, true);
+  L.startSession(store, b.id);
+  assert.equal(L.sessionAccount(store).user.name, 'Person B');
+  assert.equal(b.wallet, 0);                 // isolated balance
+  assert.deepEqual(b.transactions, []);      // isolated history
+  assert.equal(a.wallet, 500);               // A's data untouched
+  // Login lookup by phone (any format) or email, case-insensitive.
+  assert.equal(L.findAccount(store.accounts, '71234567').id, a.id);
+  assert.equal(L.findAccount(store.accounts, '+267 71 234 567').id, a.id);
+  assert.equal(L.findAccount(store.accounts, 'B@Example.com').id, b.id);
+  assert.equal(L.findAccount(store.accounts, '+26770000000'), null);
+  // App wiring: welcome always offers Login + Create Account, login asks
+  // for the person's own number/email (blank, never pre-filled/default),
+  // logout clears session and returns to welcome, no auto-login.
+  const app = read('assets/js/app.js');
+  assert.ok(app.includes('Different people can use Zaka on this device'));
+  assert.ok(app.includes("field('Phone (+267) or email','identifier'"));
+  assert.ok(app.includes('L.clearSession(DB)'));
+  assert.ok(app.includes("go('welcome')"));
+  assert.ok(app.includes("view='welcome'"));
+  assert.doesNotMatch(app, /Welcome back, \$\{esc\(S\.user/); // no default person on login
+  assert.doesNotMatch(app, /field\('Phone \(\+267\)','phone','tel','\+267'/); // not pre-filled
+  assert.ok(app.includes('An account with this phone number or email already exists'));
+});
+
+test('copy/paste disabled: selection off, sensitive fields blocked', () => {
+  const css = read('assets/css/app.css');
+  assert.match(css, /body\{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none\}/);
+  assert.match(css, /input,textarea,select,\[contenteditable="true"\]\{-webkit-user-select:text;user-select:text/);
+  assert.match(css, /input\[type="password"\],\.pinbox,\[data-sensitive\]\{-webkit-user-select:none/);
+  for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
+    const js = read(f);
+    for (const ev of ["'copy'", "'cut'", "'paste'", "'contextmenu'", "'selectstart'", "'dragstart'"])
+      assert.ok(js.includes(ev), f + ' ' + ev);
+    assert.ok(js.includes('[data-sensitive]'), f);
+  }
+  // No copy-to-clipboard feature remains.
+  assert.doesNotMatch(read('assets/js/app.js'), /clipboard\.writeText|Copy invitation code/);
 });
