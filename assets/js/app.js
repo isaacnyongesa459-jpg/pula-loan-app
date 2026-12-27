@@ -6,7 +6,7 @@ const L = window.PulaLogic;
 const KEY = 'pula_sandbox_v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {}, loanDraft = null;
+let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {}, loanDraft = null, loanStep = 1, loanData = {}, currentLoanId = null;
 
 function defaults(){return {user:null,pin:null,locked:false,suspended:false,wallet:0,loanBalance:0,savings:0,
  transactions:[],loans:[],goals:[],accounts:[],favourites:[],notifications:[],support:[],dataRequests:[],
@@ -23,7 +23,7 @@ function notify(title,body){S.notifications.unshift({id:L.reference('N'),title,b
 function addTx(type,category,amount,status,desc){const t={id:L.reference('PF'),type,category,amount:Number(amount)||0,status:status||'Success',desc:desc||type,date:new Date().toISOString()};S.transactions.unshift(t);return t;}
 async function hashPin(pin,salt){const data=new TextEncoder().encode(salt+':'+pin);const buf=await crypto.subtle.digest('SHA-256',data);return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');}
 function initials(n){return String(n||'P F').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'PF';}
-function statusPill(s){const c=/approved|success|disbursed|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
+function statusPill(s){const c=/approved|success|disbursed|repaid|active|completed/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
 function logo(){return `<div class="logo"><div class="logo-mark">P</div><div><strong>Pula Finance</strong><div class="muted small">Botswana · TEST MODE</div></div></div>`;}
 function field(label,name,type='text',val='',attrs=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${attrs}></label>`;}
 function formData(form){return Object.fromEntries(new FormData(form).entries());}
@@ -36,7 +36,7 @@ function renderNav(){
 }
 function go(v){view=v;render();window.scrollTo(0,0);}
 function render(){reload();renderNav();const app=$('#app');
-  const views={welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,investments:vInvest,rewards:vRewards,profile:vProfile,accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,settings:vSettings};
+  const views={welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,loanPay:vLoanPay,loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,settings:vSettings};
   if(S.user&&S.locked&&!['login','forgot'].includes(view)) view='login';
   app.innerHTML=(views[view]||vWelcome)(); bindForms();
 }
@@ -72,20 +72,34 @@ function vForgot(){return `${logo()}<h1>Forgot PIN — demo recovery</h1><div cl
 /* ---------- Home ---------- */
 function header(){const unread=S.notifications.filter(n=>!n.read).length;return `<div class="header">${logo()}<div class="row" style="flex:0 0 auto">
  <button class="iconbtn" data-action="nav" data-view="notifications" aria-label="Notifications">🔔${unread?`<span class="badge">${unread}</span>`:''}</button>
- <button class="iconbtn" data-action="nav" data-view="profile" aria-label="Profile">${esc(initials(S.user.name))}</button></div></div>`;}
-function vHome(){const u=S.user;return `${header()}
- <p class="muted">Dumela, ${esc(u.name)} · <span class="pill warn">Unverified sandbox</span></p>
+ <button class="avatar" data-action="nav" data-view="profile" aria-label="Profile">${esc(initials(S.user.name))}</button></div></div>`;}
+function vHome(){const u=S.user;const latest=S.loans[0];const dateStr=new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+ const hour=new Date().getHours();const greet=hour<12?'Good morning':hour<17?'Good afternoon':'Good evening';
+ return `${header()}
+ <p class="muted small" style="margin:16px 0 2px">${esc(dateStr)}</p>
+ <h1 style="margin-top:2px">${greet}, ${esc(u.name.split(' ')[0])}</h1>
+ <p class="muted" style="margin-top:0">Dumela · <span class="pill warn">Unverified sandbox</span></p>
  ${S.suspended?'<div class="notice">This sandbox account is suspended by the demo admin. Actions are simulated and may be blocked.</div>':''}
- <div class="card wallet"><div class="row"><span>Wallet balance (simulated)</span><button class="btn smallbtn secondary" data-action="toggle-balance">${showBalance&&!S.settings.hideBalance?'Hide':'Show'}</button></div>
- <h1>${showBalance&&!S.settings.hideBalance?L.formatBWP(S.wallet):'BWP ••••••'}</h1>
- <div class="row"><button class="btn secondary" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="transfer">Send Money</button></div>
- <p class="small">TEST MODE — adding/sending is simulated only.</p></div>
+ <div class="card wallet"><div class="row"><span class="muted">Wallet balance · BWP (simulated)</span><button class="btn smallbtn secondary" data-action="toggle-balance" aria-label="Show or hide balance">${showBalance&&!S.settings.hideBalance?'Hide':'Show'}</button></div>
+ <div class="balance">${showBalance&&!S.settings.hideBalance?L.formatBWP(S.wallet):'BWP ••••••'}</div>
+ <p class="muted small" style="margin-top:0">TEST MODE — demo balance from this browser only, not real money.</p>
+ <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="transfer">Send Money</button></div>
+ <button class="btn ghost" data-action="nav" data-view="transactions">Transaction history</button></div>
  <h2>Quick actions</h2><div class="grid4">
- ${[['orange','🟠','Orange Money'],['bills','🧾','Bill Payments'],['airtime','📱','Buy Airtime'],['wallet-details','👛','Wallet Details']].map(([a,i,t])=>`<button class="quick" data-action="${a}"><b>${i}</b>${t}</button>`).join('')}</div>
- <div class="card"><div class="row"><div><h3>Loan balance</h3><p class="muted">${L.formatBWP(S.loanBalance)} simulated outstanding</p></div><button class="btn smallbtn" data-action="nav" data-view="loanApply">Apply Now</button></div></div>
- <div class="card"><div class="row"><div><h3>Savings & investments</h3><p class="muted">${L.formatBWP(S.savings)} simulated · no guaranteed returns</p></div><button class="btn smallbtn" data-action="nav" data-view="investments">Start Saving</button></div></div>
- <div class="card"><h3>Recent activity</h3>${S.transactions.slice(0,4).map(txRow).join('')||'<p class="muted">No transactions found</p>'}
+ ${[['orange','🟠','Orange Money'],['bills','🧾','Pay Bills'],['airtime','📱','Buy Airtime'],['accounts-nav','🏦','Financial Accounts']].map(([a,i,t])=>`<button class="quick" data-action="${a}"><b>${i}</b>${t}</button>`).join('')}</div>
+ <h2 style="margin-top:22px">Financial overview</h2>
+ <div class="overview">
+  <div class="card stat"><div class="muted small">Outstanding loan (simulated)</div><h2>${L.formatBWP(S.loanBalance)}</h2></div>
+  <div class="card stat"><div class="muted small">Loan application status</div><p>${latest?statusPill(displayStatus(latest.status)):'<span class="muted">No application yet</span>'}</p>${latest?`<button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(latest.id)}">View status</button>`:''}</div>
+  <div class="card stat"><div class="muted small">Savings (simulated)</div><h2>${L.formatBWP(S.savings)}</h2></div>
+  <div class="card stat"><div class="muted small">Total rewards (simulated)</div><h2>${Number(S.rewards.points||0).toLocaleString()} pts</h2></div>
+ </div>
+ <div class="card offer"><div class="eyebrow muted small">SIMULATED LOAN OFFER · TEST MODE</div>
+ <h2>Need a boost this month?</h2><p class="muted">Explore a simulated loan of up to <strong style="color:#fff">BWP 10,000.00</strong> in the sandbox. This is not a real offer, approval or disbursement, and no fee is collected.</p>
+ <button class="btn" data-action="nav" data-view="loanApply">Apply for Loan</button></div>
+ <div class="card"><h3>Recent activity</h3>${S.transactions.slice(0,4).map(txRow).join('')||'<div class="empty"><span class="big">🧾</span>No transactions found</div>'}
  <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>`;}
+function displayStatus(st){return st==='Pending'?'Submitted':st==='Approved'?'Approved (simulated)':st==='Rejected'?'Rejected (simulated)':st;}
 function txRow(t){return `<div class="listitem"><div><strong>${esc(t.type)}</strong><div class="muted small">${esc(t.desc)} · ${new Date(t.date).toLocaleString()}<br>${esc(t.id)} · ${esc(t.category)}</div></div><div style="text-align:right"><strong>${L.formatBWP(t.amount)}</strong><br>${statusPill(t.status)}</div></div>`;}
 
 /* ---------- Transfer ---------- */
@@ -118,29 +132,97 @@ function vLoans(){const prev=S.loans[0];return `<h1>Loans</h1><p class="muted">T
  <button class="btn secondary" data-action="nav" data-view="loanApply">${prev?'Apply Again':'Apply Now'}</button></div>
  <div class="card"><h3>Previous loans & repayment</h3>${S.loans.length?S.loans.map(loanRow).join(''):'<p class="muted">No previous simulated loans yet.</p>'}
  ${S.loanBalance>0?`<form id="repayForm">${field('Repay amount (BWP, simulated)','amount','number','','required min="1" step="0.01"')}<button class="btn">Simulate repayment</button></form>`:''}</div>
- <div class="card"><h3>Statuses explained</h3><p>${['Pending','Under Review','Approved','Rejected','Disbursed','Repaid'].map(statusPill).join(' ')}</p>
+ <div class="card"><h3>Statuses explained</h3><p>${['Submitted','Under Review','Demo Payment Completed','Approved (simulated)','Rejected (simulated)'].map(statusPill).join(' ')}</p>
  <p class="muted small">Demo admin can change status in admin.html. “Disbursed” here only credits the simulated wallet.</p></div>`;}
 function loanRow(l){const b=L.feeBreakdown(l.amount,l.feePercent);return `<div class="listitem"><div><strong>${L.formatBWP(l.amount)}</strong> · ${esc(l.purpose||'General')}
- <div class="muted small">${esc(l.id)} · ${new Date(l.date).toLocaleDateString()} · ${esc(l.period||'')} · fee simulation ${b.feePercent}% (${L.formatBWP(b.fee)}, display only)</div>
- ${l.adminNote?`<div class="small">Admin note: ${esc(l.adminNote)}</div>`:''}</div>${statusPill(l.status)}</div>`;}
-function vLoanApply(){const pct=S.config.feePercent;return `<h1>Loan application</h1>
- <div class="notice"><strong>TEST MODE:</strong> dummy/incomplete details are accepted in the sandbox except name, phone and amount. A ${pct}% fee is shown as a <strong>simulation/display only</strong> — no upfront fee is collected, ever, in this app.</div>
- <form id="loanForm"><div class="card"><h2>Personal details</h2>
- ${field('Full name *','name','text',S.user.name,'required')}${field('Date of birth','dob','date',S.user.dob||'')}
- <label>Gender<select name="gender"><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Other</option></select></label>
- ${field('Omang number (dummy accepted)','omang','text',S.user.omang||'')}${field('Phone *','phone','tel',S.user.phone,'required')}
- ${field('Alternative phone','altPhone','tel')}${field('Email','email','email',S.user.email||'')}
- ${field('Address','address')}${field('City / village','city')}
- <label>Marital status<select name="marital"><option>Single</option><option>Married</option><option>Divorced</option><option>Widowed</option><option>Prefer not to say</option></select></label></div>
- <div class="card"><h2>Employment</h2><label>Employment status<select name="employmentStatus"><option>Employed</option><option>Self-employed</option><option>Unemployed</option><option>Student</option><option>Other</option></select></label>
- ${field('Employer','employer')}${field('Monthly income (BWP)','income','number')}${field('Occupation','occupation')}
- ${field('Employment duration','duration')}${field('Source of income','incomeSource')}</div>
- <div class="card"><h2>Mobile money (simulated)</h2>${field('Mobile money number','mmNumber','tel',S.user.phone)}${field('Account holder name','mmHolder','text',S.user.name)}</div>
- <div class="card"><h2>Loan details</h2>${field('Amount (BWP) *','amount','number','','required min="50" step="0.01" id="loanAmount"')}
- <label>Purpose<select name="purpose"><option>Personal</option><option>Business</option><option>Education</option><option>Medical</option><option>Home</option><option>Other</option></select></label>
- <label>Repayment period<select name="period"><option>1 month</option><option>3 months</option><option>6 months</option><option>12 months</option></select></label>
- <div id="feeBox" class="notice">Enter an amount to see the transparent ${pct}% fee simulation. Display only — nothing is collected upfront.</div>
- <button class="btn">Submit simulated application</button></div></form>
+ <div class="muted small">${esc(l.id)} · ${new Date(l.date).toLocaleDateString()} · ${esc(l.period||'')} · demo fee ${b.feePercent}% (${L.formatBWP(b.fee)}, simulation only)</div>
+ ${l.adminNote?`<div class="small">Admin note: ${esc(l.adminNote)}</div>`:''}</div>
+ <span style="text-align:right">${statusPill(displayStatus(l.status))}<br><button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(l.id)}">Status</button></span></div>`;}
+const LOAN_STEPS=['Personal information','Omang information','Employment & income','Orange Money details','Loan amount & period','Review application','Submit application'];
+function loanField(label,name,type,val,hint,attrs){return `<label>${label}${hint?`<span class="hint">${hint}</span>`:''}<input name="${name}" type="${type||'text'}" value="${esc(val??'')}" ${attrs||''}></label>`;}
+function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
+ const stepsBar=`<div class="steps" aria-hidden="true">${LOAN_STEPS.map((_,i)=>`<i class="${i<loanStep?'done':''}"></i>`).join('')}</div>
+ <p class="muted small">Step ${loanStep} of 7 · ${LOAN_STEPS[loanStep-1]}</p>
+ <div class="progress" role="progressbar" aria-valuenow="${loanStep}" aria-valuemin="1" aria-valuemax="7"><i style="width:${loanStep/7*100}%"></i></div>`;
+ let body='';
+ if(loanStep===1)body=`<h2>Personal information</h2><p class="muted">Dummy details are accepted in TEST MODE and stay unverified.</p>
+  ${loanField('Full name *','name','text',d.name??u.name,'Required for the demo record','required')}
+  ${loanField('Date of birth','dob','date',d.dob??u.dob??'')}
+  <label>Gender<select name="gender">${['Prefer not to say','Female','Male','Other'].map(o=>`<option ${d.gender===o?'selected':''}>${o}</option>`).join('')}</select></label>
+  ${loanField('Phone *','phone','tel',d.phone??u.phone,'Botswana +267 — dummy numbers accepted in sandbox','required inputmode="tel"')}
+  ${loanField('Alternative phone','altPhone','tel',d.altPhone||'','','inputmode="tel"')}
+  ${loanField('Email address','email','email',d.email??u.email??'')}
+  ${loanField('Residential address','address','text',d.address||'')}
+  ${loanField('City / village','city','text',d.city||'')}
+  <label>Marital status<select name="marital">${['Single','Married','Divorced','Widowed','Prefer not to say'].map(o=>`<option ${d.marital===o?'selected':''}>${o}</option>`).join('')}</select></label>`;
+ else if(loanStep===2)body=`<h2>Omang information</h2><div class="notice"><strong>Unverified test data.</strong> Enter any dummy Omang number for testing — incomplete or incorrect values are accepted in the sandbox and are never shown as verified identity.</div>
+  ${loanField('Omang number (dummy accepted)','omang','text',d.omang??u.omang??'','Stored masked in profile views','inputmode="numeric" autocomplete="off"')}`;
+ else if(loanStep===3)body=`<h2>Employment & income</h2><p class="muted">Used only for this simulated application record.</p>
+  <label>Employment status<select name="employmentStatus">${['Employed','Self-employed','Unemployed','Student','Other'].map(o=>`<option ${d.employmentStatus===o?'selected':''}>${o}</option>`).join('')}</select></label>
+  ${loanField('Employer name','employer','text',d.employer||'')}
+  ${loanField('Monthly income (BWP)','income','number',d.income||'','','min="0" step="0.01" inputmode="decimal"')}
+  ${loanField('Occupation','occupation','text',d.occupation||'')}
+  ${loanField('Employment duration','duration','text',d.duration||'','e.g. 2 years')}
+  ${loanField('Source of income','incomeSource','text',d.incomeSource||'')}`;
+ else if(loanStep===4)body=`<h2>Orange Money details</h2><div class="info">Simulated only — Pula Finance is <strong>not connected to Orange Money</strong> in this demo and no real account is checked.</div>
+  ${loanField('Orange Money phone number','mmNumber','tel',d.mmNumber??u.phone,'Dummy numbers accepted in sandbox','inputmode="tel"')}
+  ${loanField('Account holder name','mmHolder','text',d.mmHolder??u.name)}`;
+ else if(loanStep===5)body=`<h2>Loan amount & repayment period</h2>
+  ${loanField('Requested loan amount (BWP) *','amount','number',d.amount||'','Minimum BWP 50 in this demo','required min="50" step="0.01" inputmode="decimal" id="loanAmount"')}
+  <label>Loan purpose<select name="purpose">${['Personal','Business','Education','Medical','Home','Other'].map(o=>`<option ${d.purpose===o?'selected':''}>${o}</option>`).join('')}</select></label>
+  <label>Preferred repayment period<select name="period">${['1 month','3 months','6 months','12 months'].map(o=>`<option ${d.period===o?'selected':''}>${o}</option>`).join('')}</select></label>
+  <div id="feeBox" class="notice">${d.amount?feeText(d.amount):`Enter an amount to see the transparent ${pct}% demo fee simulation. Simulation only — no real money is required or collected.`}</div>`;
+ else if(loanStep===6){const b=L.feeBreakdown(d.amount,pct);body=`<h2>Review application</h2><p class="muted">Check your demo application before submitting. Identity remains <strong>unverified test data</strong>.</p>
+  ${[['Full name',d.name],['Phone',d.phone],['Omang (masked)',L.mask(d.omang)],['City / village',d.city||'—'],['Employment',d.employmentStatus||'—'],['Monthly income',d.income?L.formatBWP(d.income):'—'],['Orange Money number',d.mmNumber||'—'],['Purpose',d.purpose||'Personal'],['Repayment period',d.period||'1 month']].map(([k,v])=>`<div class="listitem"><span class="muted">${k}</span><strong>${esc(v||'—')}</strong></div>`).join('')}
+  <div class="notice" style="margin-top:14px">Requested loan: <strong>${L.formatBWP(b.amount)}</strong><br>Demo processing fee: <strong>${b.feePercent}%</strong> · Demo fee amount: <strong>${L.formatBWP(b.fee)}</strong><br>Total requested loan: <strong>${L.formatBWP(b.amount)}</strong><br><span class="small">Fee is a simulation display only. No real payment will be requested.</span></div>`;}
+ else body=`<h2>Submit application</h2><div class="info">Submitting creates a <strong>simulated</strong> application record in this browser with status <strong>Submitted</strong>. It is not a real loan application, approval or disbursement, and no fee is collected.</div>
+  <p class="muted">Next you will see the application summary and a clearly labelled demo payment simulation screen. Completing it does <strong>not</strong> guarantee approval.</p>`;
+ const last=loanStep===7;
+ return `<h1>Loan application</h1><div class="notice"><strong>TEST MODE / DEMO:</strong> simulated lending only. Dummy or incomplete Omang and phone details are accepted and marked unverified.</div>
+ ${stepsBar}<form id="loanStepForm" novalidate><div class="card">${body}<p class="field-error" id="loanError" role="alert"></p></div>
+ <div class="row">${loanStep>1?'<button type="button" class="btn secondary" data-action="loan-prev">Previous</button>':'<button type="button" class="btn secondary" data-action="nav" data-view="loans">Back to Loans</button>'}
+ <button class="btn" id="loanNextBtn">${last?'Submit application':loanStep===6?'Continue to submit':'Continue'}</button></div></form>`;}
+function feeText(amount){const b=L.feeBreakdown(amount,S.config.feePercent);
+ return `Requested loan <strong>${L.formatBWP(b.amount)}</strong> · Demo fee ${b.feePercent}% = <strong>${L.formatBWP(b.fee)}</strong> · Total requested loan <strong>${L.formatBWP(b.amount)}</strong>.<br><strong>Simulation only — DEMO PAYMENT, no real money required.</strong>`;}
+function currentLoan(){return S.loans.find(l=>l.id===currentLoanId)||S.loans[0];}
+function vLoanPay(){const l=currentLoan();if(!l)return `<h1>Demo payment</h1><div class="card empty"><span class="big">🧾</span>No application found.<button class="btn" data-action="nav" data-view="loanApply">Apply for Loan</button></div>`;
+ const b=L.feeBreakdown(l.amount,l.feePercent);const done=l.demoPayment&&l.demoPayment.status==='Completed (simulated)';
+ return `<h1>Application summary</h1>
+ <div class="card"><div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
+ <div class="listitem"><span class="muted">Requested loan</span><strong>${L.formatBWP(b.amount)}</strong></div>
+ <div class="listitem"><span class="muted">Demo processing fee</span><strong>${b.feePercent}%</strong></div>
+ <div class="listitem"><span class="muted">Demo fee amount</span><strong>${L.formatBWP(b.fee)}</strong></div>
+ <div class="listitem"><span class="muted">Total requested loan</span><strong>${L.formatBWP(b.amount)}</strong></div>
+ <div class="listitem"><span class="muted">Status</span>${statusPill(displayStatus(l.status))}</div></div>
+ <div class="demo-pay"><div class="orange-brand"><div class="orange-mark">O</div><div><strong>Orange Money</strong><div class="muted small">Demo instruction screen · Pula Finance TEST MODE</div></div></div>
+ <h2 style="text-align:center;margin-top:18px">DEMO PAYMENT — NO REAL MONEY REQUIRED</h2>
+ <p style="text-align:center"><strong>Test recipient only. This number is not an active Orange Money account. Do not send actual money.</strong></p>
+ <div class="muted small" style="text-align:center">Demo recipient number</div><div class="recipient">00000000</div>
+ <div class="listitem"><span class="muted">Payment amount (simulated)</span><strong>${L.formatBWP(b.fee)}</strong></div>
+ <div class="listitem"><span class="muted">Payment reference</span><strong>${esc(l.id)}</strong></div>
+ <p class="muted"><strong>Instructions:</strong> do not open Orange Money and do not send money anywhere. Press Confirm Demo Payment and the result is simulated internally in this browser only. This does not guarantee loan approval.</p>
+ ${done?`<div class="info">Demo payment already simulated. Reference <strong>${esc(l.demoPayment.reference)}</strong>.</div>
+ <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>`
+ :`<button class="btn" data-action="confirm-demo-payment" id="demoPayBtn">Confirm Demo Payment</button>`}
+ <button class="btn secondary" data-action="nav" data-view="loans">Back to Application</button></div>`;}
+function vLoanStatus(){const l=currentLoan();if(!l)return `<h1>Loan status</h1><div class="card empty"><span class="big">▣</span>No simulated application yet.<button class="btn" data-action="nav" data-view="loanApply">Apply for Loan</button></div>`;
+ const b=L.feeBreakdown(l.amount,l.feePercent);const st=displayStatus(l.status);
+ const flow=['Submitted','Under Review','Demo Payment Completed','Approved (simulated)'];
+ const idx=l.status==='Rejected'||l.status==='Rejected (simulated)'?-1:Math.max(0,flow.indexOf(st));
+ return `<h1>Application status</h1><p class="muted">TEST MODE simulated application — not a real loan decision.</p>
+ <div class="card"><div class="successicon">${st.includes('Rejected')?'✕':st.includes('Approved')?'✓':'◷'}</div>
+ <h2 style="text-align:center">${esc(st)}</h2>
+ <div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
+ <div class="listitem"><span class="muted">Requested amount</span><strong>${L.formatBWP(l.amount)}</strong></div>
+ <div class="listitem"><span class="muted">Demo fee (${b.feePercent}%)</span><strong>${L.formatBWP(b.fee)}</strong></div>
+ <div class="listitem"><span class="muted">Demo fee status</span><strong>${l.demoPayment?esc(l.demoPayment.status):'Not simulated yet'}</strong></div>
+ ${l.demoPayment?`<div class="listitem"><span class="muted">Demo payment reference</span><strong>${esc(l.demoPayment.reference)}</strong></div>`:''}
+ <div class="listitem"><span class="muted">Submission date</span><strong>${new Date(l.date).toLocaleString()}</strong></div>
+ ${l.adminNote?`<div class="listitem"><span class="muted">Admin note</span><span>${esc(l.adminNote)}</span></div>`:''}</div>
+ <div class="card timeline"><h3>Progress</h3>${flow.map((f,i)=>`<div class="listitem"><span>${i<=idx?'●':'○'} ${f}</span>${i===idx?statusPill('Current'):''}</div>`).join('')}
+ ${idx===-1?`<div class="listitem"><span>✕ Rejected (simulated)</span>${statusPill(st)}</div>`:''}
+ <p class="muted"><strong>Next steps:</strong> a demo admin can review this test application in admin.html and change its simulated status. No real money, approval or disbursement is involved.</p></div>
+ ${!l.demoPayment?`<button class="btn" data-action="loan-pay" data-id="${esc(l.id)}">Continue to demo payment</button>`:''}
  <button class="btn secondary" data-action="nav" data-view="loans">Back to Loans</button>`;}
 
 /* ---------- Investments / Rewards ---------- */
@@ -243,15 +325,18 @@ function bindForms(){
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
     const salt=Math.random().toString(36).slice(2,12);S.pin=L.pinHashFormat(await hashPin(d.pin,salt),salt);S.locked=false;save();toast('PIN reset (simulated recovery)');go('home');});
   on('#transferForm',e=>{e.preventDefault();reviewTransfer(formData(e.target));});
-  on('#loanForm',e=>{e.preventDefault();const d=formData(e.target);
-    if(!d.name||!d.phone||!(Number(d.amount)>0))return toast('Name, phone and amount are required');
-    const loan={...d,amount:Number(d.amount),id:L.reference('PF'),status:'Pending',feePercent:S.config.feePercent,date:new Date().toISOString(),adminNote:''};
-    S.loans.unshift(loan);S.user.dob=d.dob||S.user.dob;S.user.omang=d.omang||S.user.omang;S.user.email=d.email||S.user.email;
+  on('#loanStepForm',e=>{e.preventDefault();const d=formData(e.target);Object.assign(loanData,d);
+    const err=m=>{const el=$('#loanError');if(el)el.textContent=m;toast(m);};
+    if(loanStep===1&&(!loanData.name?.trim()||!loanData.phone?.trim()))return err('Full name and phone are required for the demo record. Other details may be dummy values.');
+    if(loanStep===5&&!(Number(loanData.amount)>=50))return err('Enter a requested amount of at least BWP 50.00 for this demo.');
+    if(loanStep<7){loanStep++;render();return;}
+    const btn=$('#loanNextBtn');if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span> Submitting (simulated)…';}
+    setTimeout(()=>{const loan={...loanData,amount:Number(loanData.amount),id:L.reference('PF'),status:'Submitted',feePercent:S.config.feePercent,date:new Date().toISOString(),adminNote:'',demoPayment:null,unverified:true};
+    S.loans.unshift(loan);currentLoanId=loan.id;S.user.dob=loanData.dob||S.user.dob;S.user.omang=loanData.omang||S.user.omang;S.user.email=loanData.email||S.user.email;
     addTx('Loan application','Loans',loan.amount,'Pending','Simulated application '+loan.id);
-    notify('Loan application submitted (simulated)',`Reference ${loan.id}. Status: Pending. No fee was collected.`);save();
-    modal(`<div class="successicon">✓</div><h2>Application submitted — TEST MODE</h2><p>Reference <strong>${loan.id}</strong> · Status ${statusPill('Pending')}</p><p class="muted">Fee simulation: ${loan.feePercent}% = ${L.formatBWP(L.feeBreakdown(loan.amount,loan.feePercent).fee)} (display only, not collected upfront).</p><button class="btn" data-action="goto-loans">View loans</button>`);});
-  const amt=$('#loanAmount');if(amt)amt.addEventListener('input',()=>{const b=L.feeBreakdown(amt.value,S.config.feePercent);
-    $('#feeBox').innerHTML=`Amount ${L.formatBWP(b.amount)} · ${b.feePercent}% fee simulation <strong>${L.formatBWP(b.fee)}</strong> · Net if disbursed (simulated) ${L.formatBWP(b.net)} · Total repayable ${L.formatBWP(b.totalRepayable)}.<br><strong>Display only — no upfront fee is collected.</strong>`;});
+    notify('Loan application submitted (simulated)',`Reference ${loan.id}. Status: Submitted. No fee was collected.`);
+    loanStep=1;loanData={};save();toast('Application submitted — TEST MODE');go('loanPay');},450);});
+  const amt=$('#loanAmount');if(amt)amt.addEventListener('input',()=>{$('#feeBox').innerHTML=feeText(amt.value);});
   on('#repayForm',e=>{e.preventDefault();const a=Number(formData(e.target).amount);
     if(a>S.wallet)return toast('Insufficient simulated wallet balance');
     const pay=Math.min(a,S.loanBalance);S.wallet-=pay;S.loanBalance-=pay;
@@ -295,7 +380,7 @@ function bindForms(){
 
 document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action,i=Number(el.dataset.i);
-  if(a==='nav')go(el.dataset.view);
+  if(a==='nav'){if(el.dataset.view==='loanApply'&&view!=='loanApply'&&!Object.keys(loanData).length)loanStep=1;closeModal();go(el.dataset.view);}
   else if(a==='close-modal'||a==='modal-back'&&e.target===el)closeModal();
   else if(a==='toggle-balance'){showBalance=!showBalance;render();}
   else if(a==='add-money')amountModal('Add Money (simulated)','add');
@@ -314,6 +399,22 @@ document.addEventListener('click',async e=>{
     modal(`<div class="successicon">${outcome==='success'?'✓':outcome==='pending'?'◷':'✕'}</div><h2>Transfer ${status} — TEST MODE</h2><p>Reference <strong>${t.id}</strong><br>${L.formatBWP(amt)} to ${esc(to)}</p><p class="muted">Simulated only. No real Orange Money transfer occurred.</p><button class="btn" data-action="goto-home">Done</button>`);}
   else if(a==='goto-home'){closeModal();go('home');}
   else if(a==='goto-loans'){closeModal();go('loans');}
+  else if(a==='accounts-nav')go('accounts');
+  else if(a==='loan-prev'){const f=$('#loanStepForm');if(f)Object.assign(loanData,formData(f));loanStep=Math.max(1,loanStep-1);render();}
+  else if(a==='loan-status'){currentLoanId=el.dataset.id;go('loanStatus');}
+  else if(a==='loan-pay'){currentLoanId=el.dataset.id;go('loanPay');}
+  else if(a==='confirm-demo-payment'){const l=currentLoan();if(!l)return;
+    if(l.demoPayment){go('loanStatus');return;}
+    el.disabled=true;el.innerHTML='<span class="spinner"></span> Simulating demo payment…';
+    setTimeout(()=>{const b=L.feeBreakdown(l.amount,l.feePercent);
+    const ref=L.reference('DEMO');l.demoPayment={reference:ref,amount:b.fee,feePercent:b.feePercent,recipient:'00000000',status:'Completed (simulated)',date:new Date().toISOString()};
+    if(['Submitted','Pending','Under Review'].includes(l.status))l.status='Demo Payment Completed';
+    addTx('Demo payment (simulated)','Demo Payment',b.fee,'Success','DEMO payment '+ref+' for '+l.id+' — no real money');
+    notify('Demo payment simulated',`Reference ${ref}. No real money was sent. This does not guarantee approval.`);
+    save();modal(`<div class="successicon">✓</div><h2>DEMO payment simulated</h2>
+    <p>Reference <strong>${ref}</strong><br>Amount <strong>${L.formatBWP(b.fee)}</strong> · Recipient <strong>00000000</strong> (test only)</p>
+    <p class="muted">No Orange Money payment was initiated and no real money moved. This does not guarantee loan approval.</p>
+    <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>`);},650);}
   else if(a==='savings-deposit')amountModal('Deposit to savings (simulated)','save-deposit');
   else if(a==='savings-withdraw')amountModal('Withdraw from savings (simulated)','save-withdraw');
   else if(a==='goal-delete'){S.goals.splice(i,1);save();render();}

@@ -24,7 +24,7 @@ test('TEST MODE labelling everywhere, no real-money claims', () => {
 test('relative paths for GitHub Pages + design tokens', () => {
   assert.doesNotMatch(read('index.html'), /(?:src|href)="\//);
   const css = read('assets/css/app.css');
-  for (const c of ['#1E1E1E','#292929','#0086A8','#69C9F0']) assert.ok(css.includes(c), c);
+  for (const c of ['#15191F','#1D232B','#222B35','#087EA4','#55C7E8','#AAB5C0','#35414D']) assert.ok(css.includes(c), c);
   assert.match(css, /position:fixed/); // bottom nav
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.start_url, './index.html');
@@ -56,8 +56,20 @@ test('savings projection + BWP format', () => {
 test('key features present in app/admin source', () => {
   const app = read('assets/js/app.js'), admin = read('assets/js/admin.js');
   for (const s of ['Get Started','Forgot PIN','Orange Money','Bill Payments','Buy Airtime','Wallet Details',
-    'Apply Now','Start Saving','No transactions found','Request Statement','Close and Lock','not available',
+    'Apply for Loan','Financial overview','No transactions found','Request Statement','Close and Lock','not available',
     'Unverified','No guaranteed returns','Load demo data']) assert.ok(app.toLowerCase().includes(s.toLowerCase()), s);
   for (const s of ['Enter sandbox admin','Loan review','Support inbox','Broadcast','Suspend'])
     assert.ok(admin.includes(s), s);
+});
+
+test('loan multi-step + demo payment safety', () => {
+  const app = read('assets/js/app.js');
+  for (const s of ['Step ${loanStep} of 7','Personal information','Omang information','Employment & income',
+    'Review application','Submit application','DEMO PAYMENT — NO REAL MONEY REQUIRED','00000000',
+    'Test recipient only. This number is not an active Orange Money account. Do not send actual money.',
+    'Confirm Demo Payment','Demo Payment Completed','Approved (simulated)','Rejected (simulated)',
+    'does not guarantee']) assert.ok(app.includes(s), s);
+  // the only recipient number on the demo payment screen is the fictional placeholder
+  assert.ok(!/recipient[^<]{0,40}\+?267\d{8}/i.test(app));
+  assert.match(read('service-worker.js'), /pula-sandbox-v2/);
 });
