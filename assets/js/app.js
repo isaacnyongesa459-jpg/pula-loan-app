@@ -8,7 +8,7 @@
    locally; server authentication replaces this when deployed. */
 const L = window.ZakaLogic;
 const KEY = 'zaka_v1';
-const LEGACY_KEY = 'pula_sandbox_v1'; // read once, for continuity, then removed
+const LEGACY_KEYS = ['pula_sandbox_v1']; // read once, for continuity, then removed
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {},
@@ -20,7 +20,7 @@ function defaults(){return {user:null,pin:null,password:null,locked:false,suspen
  favourites:[],notifications:[],support:[],dataRequests:[],
  rewards:{code:'',points:0,history:[],invited:0},
  config:{...L.DEFAULT_CONFIG},
- settings:{language:'English',notifications:true,contacts:false,marketing:false,hideBalance:false},
+ settings:{language:'English',notifications:true,contacts:false,marketing:false,hideBalance:false,theme:'light'},
  permissionsSeen:false};}
 function normaliseState(x){
   const d=defaults(),out=Object.assign(d,x||{});
@@ -53,11 +53,11 @@ function load(){
   try{
     let raw=localStorage.getItem(KEY);
     if(raw==null){
-      const legacy=localStorage.getItem(LEGACY_KEY);
+      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);const legacy=legacyKey?localStorage.getItem(legacyKey):null;
       if(legacy!=null){ // one-time continuity migration to zaka_v1
         const migrated=normaliseState(JSON.parse(legacy));
         localStorage.setItem(KEY,JSON.stringify(migrated));
-        localStorage.removeItem(LEGACY_KEY);
+        LEGACY_KEYS.forEach(k=>localStorage.removeItem(k));
         return migrated;
       }
       return defaults();
@@ -94,6 +94,9 @@ async function hashSecret(secret,salt){const data=new TextEncoder().encode(salt+
 function initials(n){return String(n||'Z').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'Z';}
 function statusPill(s){const c=/^approved$|verified|completed|credited|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
 function logo(){return `<div class="logo"><div class="logo-mark">Z</div><div><strong>Zaka</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>`;}
+const PHOTOS={gaborone:['assets/images/gaborone.webp','Gaborone, capital of Botswana'],cattle:['assets/images/cattle.webp','Cattle farming in Botswana'],farming:['assets/images/farming.webp','Farming in Botswana'],flag:['assets/images/flag.webp','The national flag of Botswana'],landscape:['assets/images/landscape.webp','Botswana landscape'],market:['assets/images/market.webp','Small business in Botswana'],education:['assets/images/education.webp','Education in Botswana'],road:['assets/images/road.webp','Roads and transport in Botswana']};
+function photo(key,cls){const ph=PHOTOS[key];if(!ph)return'';return `<img class="${cls||'photo'}" src="${ph[0]}" alt="${ph[1]}" loading="lazy" onerror="this.remove()">`;}
+function photoCard(key,title,sub){const ph=PHOTOS[key];if(!ph)return'';return `<figure class="photo-card"><img src="${ph[0]}" alt="${ph[1]}" loading="lazy" onerror="this.closest('figure').remove()"><figcaption>${title}<small>${sub}</small></figcaption></figure>`;}
 function field(label,name,type='text',val='',attrs=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${attrs}></label>`;}
 function formData(form){return Object.fromEntries(new FormData(form).entries());}
 function licensingDisclosure(){return `<div class="notice"><strong>Important disclosure:</strong> Zaka's operator details and licensing status are <strong>[TO BE COMPLETED]</strong> and have <strong>not been verified</strong>. Nothing in this app is a claim that Zaka is licensed, insured, a bank, or affiliated with Orange Money. Do not send money to any number shown here until the operator, licensing and receiving account have been verified through official channels.</div>`;}
@@ -103,7 +106,7 @@ function pendingModal(title,ref,amount,extra){
   <p class="muted">${esc(extra&&extra.body||'Your request has been recorded. No money has moved and your balance has not changed. It will only take effect after verification.')}</p>
   <button class="btn" data-action="nav" data-view="transactions">View transaction history</button>`);}
 
-const NAV=[['home','⌂','Home'],['transfer','⇄','Transfer'],['loans','▣','Loans'],['investments','↗','Savings'],['rewards','★','Rewards']];
+const NAV=[['home','⌂','Home'],['loans','▣','Loans'],['wallet','◉','Wallet'],['transactions','🧾','Transactions'],['profile','👤','Profile']];
 function renderNav(){
   const nav=$('#bottomNav');
   const show=S.user&&!S.locked&&!['welcome','register','login','forgot','legal'].includes(view);
@@ -116,10 +119,11 @@ function render(){reload();renderNav();const app=$('#app');
     home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,loanFee:vLoanFee,
     loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,
     accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,
-    settings:vSettings,wallet:vWallet,deposit:vDeposit,withdraw:vWithdraw};
+    settings:vSettings,wallet:vWallet,deposit:vDeposit,withdraw:vWithdraw,education:vEducation,about:vAbout};
   if(S.user&&S.locked&&!['login','forgot','welcome','legal'].includes(view))view='login';
   if(!S.user&&!['welcome','register','login','forgot','legal'].includes(view))view='welcome';
-  app.className='wrap'+(['welcome','legal'].includes(view)?' wide':'');
+  app.className='wrap'+(['welcome','legal','education','about'].includes(view)?' wide':'');
+  document.documentElement.dataset.theme=S.settings.theme==='dark'?'dark':'light';
   app.innerHTML=(views[view]||vWelcome)();bindForms();
 }
 
@@ -188,14 +192,14 @@ function vWelcome(){
    ${S.user?`<a href="#" data-action="nav" data-view="login">Login</a>`:`<a href="#" data-action="nav" data-view="login">Login</a>
    <button class="btn smallbtn" data-action="nav" data-view="register">Create an Account</button>`}
   </div></nav>
-  <section class="hero"><div class="tagline">Your Money. Your Opportunities.</div>
+  <section class="hero">${photo('gaborone','hero-photo')}<div class="hero-copy"><div class="tagline">Your Money. Your Opportunities.</div>
    <h1>Financial Opportunities Made Simple.</h1>
    <p>Zaka brings loans, a wallet, transfers, bill payments, airtime and savings goals together in one clear app for Botswana — with every fee shown up front and every payment verified before your balance changes.</p>
    <div class="cta"><button class="btn" data-action="apply-loan">Apply for a Loan</button>
    ${S.user?`<button class="btn secondary" data-action="nav" data-view="login">Login with PIN</button>`
            :`<button class="btn secondary" data-action="nav" data-view="register">Create an Account</button>`}</div>
-   <p class="small">New accounts start with a balance of P0.00. A joining reward is credited only when a promotion is enabled.</p>
-  </section>
+   <p class="small">New accounts start with a balance of P0.00.</p>
+  </div></section><div class="flag-stripe" aria-hidden="true"></div>
   ${licensingDisclosure()}
   <section class="section" id="how"><h2>How Zaka Works</h2><div class="cards3">
    <div class="feature"><div class="stepnum">1</div><h3>Create your account</h3><p class="muted">Register with your full name, phone, email, a password and PIN, and your Orange Money number. Your identity stays Unverified until verification is completed.</p></div>
@@ -231,7 +235,7 @@ function vWelcome(){
   </footer>`;
 }
 function vRegister(){const promo=S.config.promoEnabled;
-  return `${logo()}<h1>Create an Account</h1>
+  return `${logo()}${photoCard('gaborone','Welcome to Zaka','Your Money. Your Opportunities.')}<h1>Create an Account</h1>
   <p class="muted">Your new Zaka account starts with a balance of <strong>P0.00</strong>.${promo?` A joining reward of <strong>${L.formatBWP(S.config.promoAmount)}</strong> is currently enabled and will be credited on registration.`:' No joining reward is currently enabled.'}</p>
   <form id="registerForm">
   ${field('Full name','name','text','','required autocomplete="name" placeholder="Your full name"')}
@@ -307,6 +311,9 @@ function vHome(){const u=S.user,latest=S.loans[0];
   <h2>Need a boost this month?</h2>
   <p class="muted">Apply for a loan with the ${S.config.feePercent}% fee shown transparently before you submit. The fee is not collected in the app, and submitting does not guarantee approval.</p>
   <button class="btn" data-action="nav" data-view="loanApply">Apply for a Loan</button></div>
+  ${photoCard('market','Grow your business','Loans, savings and financial education for Botswana entrepreneurs.')}
+  <div class="row"><button class="btn secondary" data-action="nav" data-view="education">Financial education</button>
+  <button class="btn secondary" data-action="nav" data-view="about">About Zaka</button></div>
   <div class="card"><h3>Recent activity</h3>
   ${S.transactions.slice(0,4).map(txRow).join('')||'<div class="empty"><span class="big">🧾</span>No transactions found</div>'}
   <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>`;}
@@ -398,7 +405,7 @@ function loanRow(l){const b=L.feeBreakdown(l.amount,l.feePercent);
   <span style="text-align:right">${statusPill(l.status)}<br>
   <button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(l.id)}">Status</button></span></div>`;}
 function vLoans(){const prev=S.loans[0];
-  return `<h1>Loans</h1><p class="muted">Apply, then track your application through Submitted, Under Review, Approved or Rejected. Approval is never guaranteed.</p>
+  return `<h1>Loans</h1>${photoCard('farming','Finance your next season','Agriculture, business and education loans with fees shown up front.')}<p class="muted">Apply, then track your application through Submitted, Under Review, Approved or Rejected. Approval is never guaranteed.</p>
   <div class="card wallet"><span class="muted">Outstanding loan balance</span><h1>${L.formatBWP(S.loanBalance)}</h1>
   <p>Fee: <strong>${S.config.feePercent}%</strong> of the requested amount, shown before you submit and <strong>not collected</strong> in the app.</p>
   <button class="btn" data-action="nav" data-view="loanApply">${prev?'Apply Again':'Apply for a Loan'}</button></div>
@@ -564,7 +571,7 @@ function vProfile(){const u=S.user;
   <div class="listitem"><span>Registered Orange Money</span><span>${registeredOrange()?esc(L.maskPhone(registeredOrange().number)):'Not set'}</span></div>
   <div class="listitem"><span>Identity status</span>${statusPill('Unverified')}</div></div>
   <div class="card"><button class="btn secondary" data-action="edit-profile">👤 Profile</button>
-  ${[['accounts','🏦 Financial Accounts'],['transactions','🧾 Transactions'],['help','❓ Help'],['rewards','★ Rewards'],['settings','⚙ App Settings']]
+  ${[['accounts','🏦 Financial Accounts'],['transfer','⇄ Transfer'],['investments','↗ Savings & Investments'],['rewards','★ Rewards'],['education','🎓 Financial Education'],['about','ℹ About Zaka'],['help','❓ Help'],['settings','⚙ App Settings']]
     .map(([v,t])=>`<button class="btn secondary" data-action="nav" data-view="${v}">${t}</button>`).join('')}
   <button class="btn navy" data-action="lock">Close and Lock</button>
   <button class="btn danger" data-action="logout">Logout</button></div>`;}
@@ -646,6 +653,9 @@ function vHelp(){return `<h1>Help</h1>
 function vSettings(){return `<h1>App Settings</h1><div class="card">
   <label>Language<select id="langSel">${['English','Setswana','Sesotho'].map(l=>`<option ${S.settings.language===l?'selected':''}>${l}</option>`).join('')}</select></label>
   <p class="muted small">Language preference is saved; full translation is not included in this version.</p>
+  <label>Appearance</label><div class="theme-row">
+  <button class="btn ${S.settings.theme!=='dark'?'':'secondary'}" data-action="theme" data-theme="light">☀ Light mode</button>
+  <button class="btn ${S.settings.theme==='dark'?'':'secondary'}" data-action="theme" data-theme="dark">🌙 Dark mode</button></div>
   <div class="switch"><span>Hide balance by default</span><input type="checkbox" id="hideBal" ${S.settings.hideBalance?'checked':''}></div>
   <div class="switch"><span>Notifications</span><input type="checkbox" id="setNotif" ${S.settings.notifications?'checked':''}></div>
   <button class="btn" data-action="save-settings">Save settings</button></div>
@@ -654,6 +664,31 @@ function vSettings(){return `<h1>App Settings</h1><div class="card">
   <button class="btn secondary" data-action="nav" data-view="help">Privacy & data controls</button>
   <button class="btn navy" data-action="lock">Close and Lock</button>
   <button class="btn danger" data-action="logout">Logout</button></div>`;}
+
+function vEducation(){return `${header? '' : ''}<h1>Financial education</h1>
+ <p class="muted">Practical money guidance for Botswana households, farmers, students and small businesses. Educational content only — not financial advice, and no statistics or partnerships are claimed.</p>
+ ${photoCard('farming','Agricultural financing','Plan inputs, seasons and repayments around your harvest cycle.')}
+ <div class="edu-grid">
+ ${[['market','Small business development','Separate business and personal money, record every sale, and borrow only what cash flow can repay.'],
+    ['education','Education financing','Budget for fees, transport and materials term by term; compare total repayment, not just instalments.'],
+    ['cattle','Livestock & farming income','Seasonal income needs a buffer: save in good months for feed, veterinary costs and dry periods.'],
+    ['landscape','Saving money','Set a goal, automate small regular deposits, and keep an emergency fund before investing.'],
+    ['road','Responsible borrowing','Check the full cost including fees, borrow for productive needs, and never borrow to repay another loan.'],
+    ['gaborone','Personal financial management','Track income and spending weekly, prioritise essentials, and review your plan every month.']]
+  .map(([k,t,d])=>`<div class="edu-card">${photo(k)}<div><h3>${t}</h3><p class="muted">${d}</p></div></div>`).join('')}
+ </div>
+ <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'home':'welcome'}">Back</button>`;}
+function vAbout(){return `<nav class="topnav">${logo()}<div class="links"><a href="#" data-action="nav" data-view="welcome">Home</a></div></nav>
+ <h1>About Zaka</h1><div class="flag-stripe" aria-hidden="true"></div>
+ ${photoCard('flag','Proudly Botswana','Built for Botswana citizens, in Botswana Pula (BWP).')}
+ <div class="card"><h2>Our mission</h2><p class="muted">To make everyday financial services simple, transparent and accessible for people across Botswana — from Gaborone to rural farming communities — with every fee shown up front.</p>
+ <h2>Our vision</h2><p class="muted">A Botswana where financial inclusion supports agriculture, education, entrepreneurship and family goals, without hidden costs or misleading claims.</p>
+ <h2>Financial inclusion</h2><p class="muted">Clear language, mobile-first design for Android phones, and honest status tracking: requests stay Pending Verification until checked, and every request is tracked honestly.</p></div>
+ ${photoCard('cattle','Supporting rural livelihoods','Cattle and agriculture remain at the heart of many Botswana households.')}
+ <div class="card"><h2>Contact & policies</h2><p class="muted">Contact: [TO BE COMPLETED — verified details]</p>
+ <p>${legalLinks()}</p>
+ <p class="muted small">Zaka does not claim to be a licensed financial institution. Licensing status has not been verified — see the disclosure in our terms. Photography credits: see IMAGE-CREDITS.md in the project repository.</p>
+ <button class="btn secondary" data-action="nav" data-view="${S.user&&!S.locked?'profile':'welcome'}">Back</button></div>`;}
 
 /* ---------- Forms & actions ---------- */
 function amountModal(title,action,label='Amount (P)'){
@@ -947,6 +982,7 @@ document.addEventListener('click',async e=>{
   else if(a==='delete-data'){const r={id:L.reference('ZK-DEL'),status:'Pending Verification',date:new Date().toISOString()};
     S.dataRequests.unshift(r);notify('Data deletion requested',r.id);save();render();
     toast('Deletion request recorded: '+r.id);}
+  else if(a==='theme'){S.settings.theme=el.dataset.theme;save();render();toast('Theme: '+el.dataset.theme);}
   else if(a==='save-settings'){S.settings.language=$('#langSel').value;
     S.settings.hideBalance=$('#hideBal').checked;S.settings.notifications=$('#setNotif').checked;
     save();toast('Settings saved');}

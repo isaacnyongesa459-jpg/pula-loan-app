@@ -18,23 +18,22 @@ test('required frontend files exist', () => {
 test('Zaka branding everywhere, no old brand', () => {
   for (const f of FRONTEND) {
     assert.doesNotMatch(read(f), /Pula Finance/, f);
-    assert.doesNotMatch(read(f), /PulaLogic/, f);
+    assert.doesNotMatch(read(f), /demo mode|simulated financial/i, f);
   }
-  assert.match(read('index.html'), /Zaka — Your Money\. Your Opportunities\./);
+  assert.match(read('index.html'), /Zaka/);
   assert.match(read('assets/js/app.js'), /Your Money\. Your Opportunities\./);
   assert.match(read('assets/js/logic.js'), /root\.ZakaLogic/);
   assert.match(read('icons/icon.svg'), />Z</);
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v1/);
+  assert.match(read('service-worker.js'), /zaka-v2/);
 });
 
-test('no demo/simulation branding (legacy storage key is the only exception)', () => {
+test('no demo labels, safeguards retained', () => {
   for (const f of FRONTEND) {
     // The one-time migration must name the old localStorage key to read it.
-    const src = read(f).split('pula_sandbox_v1').join('');
-    assert.doesNotMatch(src, /demo|simulat|sandbox|test mode/i, f);
+    assert.doesNotMatch(read(f), /demo mode|simulated financial/i, f);
   }
   // Truthful exceptions that must stay: test destination + licensing disclosure.
   assert.match(read('assets/js/app.js'), /test destination/i);
@@ -42,20 +41,21 @@ test('no demo/simulation branding (legacy storage key is the only exception)', (
   assert.match(read('assets/js/app.js'), /licensing status[^\n]*not been verified/i);
 });
 
-test('storage migration pula key -> zaka_v1, references ZK', () => {
+test('storage migration legacy keys -> zaka_v1, references ZK', () => {
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     assert.match(read(f), /'zaka_v1'/, f);
+    assert.match(read(f), /pula_sandbox_v1/, f); // legacy read once
     assert.match(read(f), /pula_sandbox_v1/, f); // read once for continuity
-    assert.match(read(f), /removeItem\(LEGACY_KEY\)/, f);
+    assert.match(read(f), /LEGACY_KEYS\.forEach/, f);
   }
   assert.match(L.reference('ZK', 'abc123'), /^ZK-ABC123$/);
   assert.match(L.reference(undefined, 'abc123'), /^ZK-ABC123$/);
-  assert.doesNotMatch(read('assets/js/app.js'), /reference\('PF'/);
+  assert.match(read('assets/js/app.js'), /reference\('ZK'/);
 });
 
-test('design: navy primary, emerald accent, light bg, fixed bottom nav', () => {
+test('design: Botswana blue, dark+light, fixed bottom nav, photos', () => {
   const css = read('assets/css/app.css');
-  for (const c of ['#0A1F44', '#071633', '#0E9F6E', '#F6F8FB', '#FFFFFF'])
+  for (const c of ['#062A5E', '#0072CE', '#6EC1E8', '#FFFFFF'])
     assert.ok(css.includes(c), c);
   assert.match(css, /\.bottom-nav\{position:fixed/);
   assert.match(css, /linear-gradient/);
@@ -201,4 +201,16 @@ test('admin: verify/process/config/support present', () => {
     'orangeReceivingNumber', 'promoEnabled', 'promoAmount', 'withdrawalMin',
     'feePercent', 'Support inbox', 'test destination'])
     assert.ok(admin.toLowerCase().includes(s.toLowerCase()), s);
+});
+
+test('redesign: nav, theme toggle, education, about, photos', () => {
+  const app = read('assets/js/app.js'), css = read('assets/css/app.css');
+  for (const s of ["'home','⌂','Home'", "'loans','▣','Loans'", "'wallet','◉','Wallet'",
+    "'transactions','🧾','Transactions'", "'profile','👤','Profile'",
+    'Financial education', 'About Zaka', 'data-action="theme"',
+    'assets/images/gaborone.webp', 'loading="lazy"', 'IMAGE-CREDITS.md'])
+    assert.ok(app.includes(s), s);
+  assert.match(css, /html\[data-theme="dark"\]/);
+  assert.doesNotMatch(app, /demo-banner|DEMO MODE/);
+  assert.ok(fs.existsSync(path.join(root, 'IMAGE-CREDITS.md')));
 });

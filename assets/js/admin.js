@@ -7,7 +7,7 @@
    money on a customer action alone. */
 const L = window.ZakaLogic;
 const KEY = 'zaka_v1';
-const LEGACY_KEY = 'pula_sandbox_v1'; // read once, for continuity, then removed
+const LEGACY_KEYS = ['pula_sandbox_v1']; // read once, for continuity, then removed
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let entered = sessionStorage.getItem('zaka_admin') === '1', selectedLoan = null;
@@ -46,11 +46,11 @@ function load(){
   try{
     let raw=localStorage.getItem(KEY);
     if(raw==null){
-      const legacy=localStorage.getItem(LEGACY_KEY);
+      const legacyKey=LEGACY_KEYS.find(k=>localStorage.getItem(k)!=null);const legacy=legacyKey?localStorage.getItem(legacyKey):null;
       if(legacy!=null){
         const migrated=normaliseState(JSON.parse(legacy));
         localStorage.setItem(KEY,JSON.stringify(migrated));
-        localStorage.removeItem(LEGACY_KEY);
+        LEGACY_KEYS.forEach(k=>localStorage.removeItem(k));
         return migrated;
       }
       return defaults();

@@ -102,3 +102,36 @@ table{width:100%;border-collapse:collapse}th,td{padding:10px;border-bottom:1px s
 .legal{line-height:1.7}.legal h2{margin-top:24px}.legal li{margin:6px 0}
 @media(min-width:700px){.wrap{padding-top:30px}.modal-back{place-items:center}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:.01s!important}html{scroll-behavior:auto}}
+
+/* ===== Zaka Botswana premium redesign ===== */
+:root{--navy:#062A5E;--navy2:#041C40;--navy3:#0B3D7E;--bw-blue:#0072CE;--sky:#6EC1E8;--sky-soft:#E3F1FB;--silver:#C9D4E0;--emerald:#0072CE;--emerald2:#005FA8;--emerald-soft:#E3F1FB;--bg:#F2F6FA;--surface:#FFFFFF;--surface2:#EAF1F8;--text:#0B2138;--muted:#58708C;--border:#D5E1EE;--shadow:0 14px 34px rgba(6,42,94,.14)}
+html[data-theme="dark"]{--bg:#071426;--surface:#0D2138;--surface2:#122C49;--text:#EDF4FB;--muted:#9FB6CC;--border:#1E3D5E;--navy:#DCEBFA;--sky-soft:#12365C;--emerald-soft:#12365C;--warn-soft:#3A2F10;--danger-soft:#3D1A16;--shadow:0 14px 34px rgba(0,0,0,.45)}
+html[data-theme="dark"] body{background:var(--bg)}
+html[data-theme="dark"] .notice{color:#F2D98C}html[data-theme="dark"] .info{color:#BFE0F7}
+html[data-theme="dark"] .topnav{background:rgba(7,20,38,.92)}
+html[data-theme="dark"] .offer{background:linear-gradient(135deg,var(--surface),var(--sky-soft))}
+html[data-theme="dark"] .btn.navy{background:var(--bw-blue)}html[data-theme="dark"] .bottom-nav button.active{background:var(--bw-blue)}
+html[data-theme="dark"] .toast{background:#0D2138;border-color:#1E3D5E}
+.demo-banner{position:sticky;top:0;z-index:60;background:linear-gradient(90deg,#041C40,#0072CE);color:#fff;text-align:center;font-size:12.5px;font-weight:700;letter-spacing:.02em;padding:8px 12px}
+.flag-stripe{height:6px;border-radius:99px;background:linear-gradient(90deg,#6EC1E8 0 38%,#fff 38% 44%,#111 44% 56%,#fff 56% 62%,#6EC1E8 62% 100%);border:1px solid var(--border);margin:12px 0}
+.logo-mark{background:linear-gradient(140deg,#041C40,#0072CE 70%,#6EC1E8);border-radius:14px}
+.photo{width:100%;height:210px;object-fit:cover;border-radius:18px;display:block;background:var(--surface2)}
+.photo-card{position:relative;border-radius:18px;overflow:hidden;margin:14px 0;box-shadow:var(--shadow)}
+.photo-card img{width:100%;height:230px;object-fit:cover;display:block}
+.photo-card figcaption{position:absolute;left:0;right:0;bottom:0;padding:34px 18px 14px;color:#fff;background:linear-gradient(transparent,rgba(4,28,64,.88));font-weight:700}
+.photo-card figcaption small{display:block;font-weight:400;color:#CFE6F7;margin-top:2px}
+.hero{position:relative;overflow:hidden;padding:0;background:#041C40}
+.hero img.hero-photo{width:100%;height:340px;object-fit:cover;display:block;opacity:.92}
+.hero-copy{position:absolute;inset:auto 0 0 0;padding:70px 26px 26px;background:linear-gradient(transparent,rgba(4,28,64,.94) 55%)}
+.wallet{background:linear-gradient(140deg,#041C40,#062A5E 55%,#0072CE);border-radius:22px}
+.wallet .balance{font-size:42px}
+.btn{background:var(--bw-blue);border-radius:14px}.btn:hover{background:#005FA8}
+.bottom-nav{backdrop-filter:blur(10px)}
+.bottom-nav button.active{background:linear-gradient(140deg,#062A5E,#0072CE)}
+.quick{border-radius:16px}.quick:hover{border-color:var(--sky)}
+.edu-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.edu-grid{grid-template-columns:1fr}.hero img.hero-photo{height:300px}}
+.edu-card{background:var(--surface);border:1px solid var(--border);border-radius:18px;overflow:hidden}
+.edu-card img{width:100%;height:130px;object-fit:cover;display:block}
+.edu-card div{padding:14px}
+.theme-row{display:flex;gap:10px}.theme-row button{flex:1}

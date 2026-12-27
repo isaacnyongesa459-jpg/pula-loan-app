@@ -1,6 +1,6 @@
 # Zaka — Your Money. Your Opportunities.
 
-Zaka is a wallet and lending platform (BWP): accounts with password + PIN,
+Zaka is a Botswana-inspired wallet and lending application (BWP), with dark/light themes and genuine Botswana photography (see IMAGE-CREDITS.md): accounts with password + PIN,
 Orange Money deposits verified by an admin, withdrawals processed by an
 admin, internal Zaka-to-Zaka transfers, loan applications, savings,
 rewards points and support.
