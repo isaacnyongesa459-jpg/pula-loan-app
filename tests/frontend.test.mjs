@@ -31,7 +31,7 @@ test('Zaka branding and company details everywhere', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v7/);
+  assert.match(read('service-worker.js'), /zaka-v8/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -74,6 +74,13 @@ test('homepage: hero, CTAs, how it works, services, security, FAQ, footer', () =
     assert.ok(app.includes(s), s);
   // No invented stats/testimonials
   assert.doesNotMatch(app, /testimonial|trusted by|[\d,]+\+ (users|customers|members)/i);
+  // Important-disclosure notice is not on the first/welcome page, but
+  // remains on legal/help pages.
+  const welcome = app.slice(app.indexOf('function vWelcome()'), app.indexOf('function vHome()'));
+  assert.ok(!welcome.includes('licensingDisclosure()'), 'welcome has no disclosure notice');
+  assert.ok(!welcome.includes('Important disclosure'), 'welcome has no disclosure text');
+  assert.ok((app.match(/\$\{licensingDisclosure\(\)\}/g) || []).length >= 2,
+    'disclosure retained on legal/help pages');
 });
 
 test('legal pages present with company details, no placeholders or licensed/insured claims', () => {
@@ -236,17 +243,17 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(sw, /skipWaiting/);
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     const js = read(f);
-    assert.ok(js.includes("register('service-worker.js?v=7',{updateViaCache:'none'})"), f);
+    assert.ok(js.includes("register('service-worker.js?v=8',{updateViaCache:'none'})"), f);
     assert.ok(js.includes('reg.update()'), f);
     assert.ok(js.includes("'controllerchange'"), f);
     assert.ok(js.includes('swReloaded'), f);
   }
   for (const f of ['index.html', 'admin.html', 'offline.html'])
-    assert.ok(read(f).includes('assets/css/app.css?v=7'), f);
-  assert.ok(read('index.html').includes('assets/js/app.js?v=7'));
-  assert.ok(read('index.html').includes('assets/js/logic.js?v=7'));
-  assert.ok(read('admin.html').includes('assets/js/admin.js?v=7'));
-  assert.ok(read('admin.html').includes('assets/js/logic.js?v=7'));
+    assert.ok(read(f).includes('assets/css/app.css?v=8'), f);
+  assert.ok(read('index.html').includes('assets/js/app.js?v=8'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=8'));
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=8'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=8'));
 });
 
 test('multi-account: separate people, isolation, logout clears session, no default', () => {

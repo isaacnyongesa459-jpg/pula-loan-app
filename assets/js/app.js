@@ -258,7 +258,6 @@ function vWelcome(){
    <p class="small">Different people can use Zaka on this device — log out, then the next person logs in or creates their own account.</p>
    <p class="small">New accounts start with a balance of P0.00.</p>
   </div></section><div class="flag-stripe" aria-hidden="true"></div>
-  ${licensingDisclosure()}
   <section class="section" id="how"><h2>How Zaka Works</h2><div class="cards3">
    <div class="feature"><div class="stepnum">1</div><h3>Create your account</h3><p class="muted">Register with your full name, phone, email, a password and PIN, and your Orange Money number. Your identity stays Unverified until verification is completed.</p></div>
    <div class="feature"><div class="stepnum">2</div><h3>Apply or transact</h3><p class="muted">Apply for a loan with the ${fee}% fee shown transparently before you submit, or request a deposit, transfer, bill payment or airtime purchase.</p></div>
@@ -1086,7 +1085,7 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=7',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=8',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }

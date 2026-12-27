@@ -317,7 +317,7 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=7',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=8',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }
