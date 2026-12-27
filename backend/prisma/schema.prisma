@@ -1,0 +1,360 @@
+// Pula Finance Botswana — SANDBOX / TEST MODE schema.
+// All balances, loans and transfers are simulated. No real lending,
+// no real Orange Money / banking integration. verificationStatus is
+// UNVERIFIED unless a real, licensed KYC process is implemented later;
+// nothing in this codebase may mark an unverified person as verified.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  PENDING
+  VERIFIED // reserved for a future licensed KYC process; never set by sandbox code
+}
+
+enum LoanApplicationStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum LoanStatus {
+  ACTIVE
+  PAID
+  DEFAULTED_SIMULATED
+}
+
+enum TransactionType {
+  SANDBOX_CREDIT
+  SIMULATED_TOPUP
+  TRANSFER_OUT_SIMULATED
+  TRANSFER_IN_SIMULATED
+  ORANGE_MONEY_SEND_SIMULATED
+  LOAN_DISBURSEMENT_SIMULATED
+  LOAN_REPAYMENT_SIMULATED
+  SAVINGS_DEPOSIT_SIMULATED
+  SAVINGS_WITHDRAWAL_SIMULATED
+  GOAL_CONTRIBUTION_SIMULATED
+}
+
+enum TransactionStatus {
+  SIMULATED_SUCCESS
+  SIMULATED_FAILED
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  FINANCE_ADMIN
+  MODERATOR
+  SUPPORT_ADMIN
+}
+
+enum SupportStatus {
+  OPEN
+  ANSWERED
+  CLOSED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  phone        String     @unique // normalised +2677XXXXXXX
+  email        String?    @unique
+  fullName     String
+  pinHash      String // scrypt hash, never the PIN itself
+  status       UserStatus @default(ACTIVE)
+  referralCode String     @unique
+  referredById String?
+  referredBy   User?      @relation("Referrals", fields: [referredById], references: [id])
+  referrals    User[]     @relation("Referrals")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  profile          Profile?
+  sessions         Session[]
+  financialAccounts FinancialAccount[]
+  beneficiaries    Beneficiary[]
+  loanApplications LoanApplication[]
+  loans            Loan[]
+  wallet           Wallet?
+  transactions     Transaction[]
+  notifications    Notification[]
+  supportConversations SupportConversation[]
+  referralsMade    Referral[] @relation("Referrer")
+  referralReceived Referral?  @relation("Referred")
+  rewards          Reward[]
+  savingsAccounts  SavingsAccount[]
+  savingsGoals     SavingsGoal[]
+
+  @@index([status])
+}
+
+model Profile {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dateOfBirth        DateTime?
+  address            String?
+  city               String?
+  employmentStatus   String?
+  monthlyIncomeBwp   Decimal?           @db.Decimal(14, 2)
+  // Sandbox only: do not collect real Omang numbers in production without
+  // encryption at rest, a lawful basis, and Data Protection Act compliance.
+  idNumber           String?
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // sha256 of the bearer token
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+model FinancialAccount {
+  id                 String             @id @default(cuid())
+  userId             String
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind               String // e.g. ORANGE_MONEY, BANK (labels only; no real link)
+  label              String
+  accountReference   String // phone or masked reference supplied by user
+  verificationStatus VerificationStatus @default(UNVERIFIED) // never auto-verified
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([userId])
+}
+
+model Beneficiary {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String // normalised +2677XXXXXXX
+  createdAt DateTime @default(now())
+
+  @@unique([userId, phone])
+  @@index([userId])
+}
+
+model LoanApplication {
+  id              String                @id @default(cuid())
+  userId          String
+  user            User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  amountBwp       Decimal               @db.Decimal(14, 2)
+  feePercent      Decimal               @db.Decimal(6, 2) // snapshot of admin config at apply time
+  feeBwp          Decimal               @db.Decimal(14, 2) // simulated; added to repayable, never collected upfront
+  totalRepayableBwp Decimal             @db.Decimal(14, 2)
+  termMonths      Int
+  monthlyRepaymentBwp Decimal           @db.Decimal(14, 2)
+  purpose         String
+  status          LoanApplicationStatus @default(PENDING_REVIEW)
+  reviewNote      String?
+  reviewedByAdminId String?
+  reviewedAt      DateTime?
+  loan            Loan?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+}
+
+model Loan {
+  id              String          @id @default(cuid())
+  userId          String
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  applicationId   String          @unique
+  application     LoanApplication @relation(fields: [applicationId], references: [id])
+  principalBwp    Decimal         @db.Decimal(14, 2)
+  feeBwp          Decimal         @db.Decimal(14, 2)
+  totalRepayableBwp Decimal       @db.Decimal(14, 2)
+  outstandingBwp  Decimal         @db.Decimal(14, 2)
+  termMonths      Int
+  status          LoanStatus      @default(ACTIVE)
+  disbursedAt     DateTime        @default(now()) // simulated disbursement to sandbox wallet
+  dueAt           DateTime
+  repayments      Repayment[]
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([userId, status])
+}
+
+model Repayment {
+  id        String   @id @default(cuid())
+  loanId    String
+  loan      Loan     @relation(fields: [loanId], references: [id], onDelete: Cascade)
+  amountBwp Decimal  @db.Decimal(14, 2) // simulated
+  createdAt DateTime @default(now())
+
+  @@index([loanId])
+}
+
+model Wallet {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balanceBwp   Decimal  @default(0) @db.Decimal(14, 2) // simulated balance only
+  currency     String   @default("BWP")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Transaction {
+  id               String            @id @default(cuid())
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type             TransactionType
+  status           TransactionStatus @default(SIMULATED_SUCCESS)
+  amountBwp        Decimal           @db.Decimal(14, 2) // signed: + in, - out
+  balanceAfterBwp  Decimal?          @db.Decimal(14, 2)
+  counterpartyPhone String?
+  counterpartyName String?
+  reference        String            @unique
+  narration        String?
+  simulated        Boolean           @default(true)
+  createdAt        DateTime          @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+}
+
+model SupportConversation {
+  id        String         @id @default(cuid())
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subject   String
+  status    SupportStatus  @default(OPEN)
+  messages  SupportMessage[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([userId, status])
+  @@index([status, updatedAt])
+}
+
+model SupportMessage {
+  id             String              @id @default(cuid())
+  conversationId String
+  conversation   SupportConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         String // USER or ADMIN
+  senderId       String
+  body           String
+  createdAt      DateTime            @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Referral {
+  id             String   @id @default(cuid())
+  referrerId     String
+  referrer       User     @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referredUserId String   @unique
+  referredUser   User     @relation("Referred", fields: [referredUserId], references: [id], onDelete: Cascade)
+  status         String   @default("PENDING") // PENDING | REWARDED (sandbox points only)
+  createdAt      DateTime @default(now())
+
+  @@index([referrerId])
+}
+
+model Reward {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String // e.g. REFERRAL_POINTS (not cash, not convertible in sandbox)
+  points    Int
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model SavingsAccount {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label      String   @default("Sandbox savings")
+  balanceBwp Decimal  @default(0) @db.Decimal(14, 2) // simulated
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model SavingsGoal {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title        String
+  targetBwp    Decimal   @db.Decimal(14, 2)
+  savedBwp     Decimal   @default(0) @db.Decimal(14, 2) // simulated
+  targetDate   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model AdminUser {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  fullName     String
+  passwordHash String // scrypt hash
+  role         AdminRole @default(SUPPORT_ADMIN)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorType  String // ADMIN | USER | SYSTEM
+  actorId    String
+  action     String
+  entityType String?
+  entityId   String?
+  detail     Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+model AppConfig {
+  key       String   @id // e.g. loan_fee_percent (default 20, simulation only)
+  value     String
+  updatedBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

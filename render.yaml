@@ -1,0 +1,36 @@
+# Pula Finance Botswana — SANDBOX deployment blueprint (Render).
+# Simulated money only. No real lending or payments.
+# After creating the Blueprint, set CORS_ORIGIN (exact GitHub Pages origin),
+# ADMIN_EMAIL and ADMIN_PASSWORD_HASH in the service's Environment tab.
+services:
+  - type: web
+    name: pula-finance-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install && npx prisma generate
+    # migrate deploy applies committed migrations; create the first one
+    # locally with `npx prisma migrate dev --name init` and commit it.
+    startCommand: npx prisma migrate deploy && npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pula-finance-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SANDBOX_STARTING_BALANCE_BWP
+        value: "1000"
+      - key: CORS_ORIGIN
+        sync: false # set to the exact frontend origin, e.g. https://<user>.github.io
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD_HASH
+        sync: false # scrypt hash only, never a plain-text password
+
+databases:
+  - name: pula-finance-db
+    databaseName: pula_finance_sandbox
+    user: pula_finance
