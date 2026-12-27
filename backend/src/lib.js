@@ -168,14 +168,17 @@ function hashToken(token) { return crypto.createHash('sha256').update(String(tok
 function generateRecoveryToken() { return crypto.randomBytes(32).toString('base64url'); }
 
 // ---------- Botswana phone numbers ----------
-/** Normalise to +2677XXXXXXX. Returns null if not a plausible BW mobile. */
+/**
+ * Normalise to +267XXXXXXXX. Accept the eight digits after the default
+ * +267 prefix, 267XXXXXXXX, or +267XXXXXXXX. Any eight digits are valid;
+ * the first digit is not restricted.
+ */
 function normalizeBotswanaPhone(input) {
   if (typeof input !== 'string') return null;
-  let digits = input.replace(/[\s()-]/g, '');
+  let digits = input.trim().replace(/[\s().-]/g, '');
   if (digits.startsWith('+267')) digits = digits.slice(4);
-  else if (digits.startsWith('267') && digits.length === 11) digits = digits.slice(3);
-  else if (digits.startsWith('0')) digits = digits.slice(1);
-  if (!/^7\d{7}$/.test(digits)) return null; // BW mobiles: 8 digits starting with 7
+  else if (/^267\d{8}$/.test(digits)) digits = digits.slice(3);
+  if (!/^\d{8}$/.test(digits)) return null;
   return `+267${digits}`;
 }
 function isValidBotswanaPhone(input) { return normalizeBotswanaPhone(input) !== null; }

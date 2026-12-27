@@ -99,7 +99,7 @@ enum SupportStatus {
 
 model User {
   id           String     @id @default(cuid())
-  phone        String     @unique // normalised +2677XXXXXXX
+  phone        String     @unique // normalised +267XXXXXXXX
   email        String     @unique
   fullName     String
   passwordHash String? // scrypt hash; nullable only for pre-existing rows
@@ -201,7 +201,7 @@ model Beneficiary {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   name      String
-  phone     String // normalised +2677XXXXXXX
+  phone     String // normalised +267XXXXXXXX
   createdAt DateTime @default(now())
 
   @@unique([userId, phone])

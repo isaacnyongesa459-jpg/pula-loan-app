@@ -49,8 +49,32 @@
     var p = String(stored || '').split('$');
     return p.length === 3 && p[0] === 'sha256' ? { algo: p[0], salt: p[1], hash: p[2] } : null;
   }
-  function isBotswanaPhone(p) { return /^(\+267)?[27]\d{7}$/.test(String(p || '').replace(/[\s-]/g, '')); }
-  function normalisePhone(p) { var s = String(p || '').replace(/[\s-]/g, ''); return s.startsWith('+267') ? s : '+267' + s.replace(/^267/, ''); }
+  /* Botswana numbers are stored as +267 followed by exactly eight digits.
+     The UI shows +267 as the default prefix, so accept the eight remaining
+     digits on their own as well as 267XXXXXXXX and +267XXXXXXXX. The first
+     of the eight digits is not restricted. */
+  function botswanaPhoneDigits(p) {
+    var s = String(p == null ? '' : p).trim().replace(/[\s().-]/g, '');
+    if (s.startsWith('+267')) s = s.slice(4);
+    else if (/^267\d{8}$/.test(s)) s = s.slice(3);
+    return /^\d{8}$/.test(s) ? s : null;
+  }
+  function isBotswanaPhone(p) { return botswanaPhoneDigits(p) !== null; }
+  function normalisePhone(p) {
+    var digits = botswanaPhoneDigits(p);
+    return digits ? '+267' + digits : String(p == null ? '' : p).trim();
+  }
+  /* Value shown beside the fixed +267 prefix. Existing full numbers are
+     reduced to their eight local digits; incomplete values are preserved
+     (minus a recognised prefix) so the user can correct them. */
+  function phoneLocalDigits(p) {
+    var digits = botswanaPhoneDigits(p);
+    if (digits) return digits;
+    var s = String(p == null ? '' : p).trim().replace(/[\s().-]/g, '');
+    if (s.startsWith('+267')) s = s.slice(4);
+    else if (s.startsWith('267') && s.length > 8) s = s.slice(3);
+    return s.replace(/\D/g, '');
+  }
 
   function formatBWP(n) {
     var v = Number(n) || 0;
@@ -252,7 +276,8 @@
   }
 
   return { DEFAULT_CONFIG, feeBreakdown, mask, maskPhone, reference, isValidPin,
-    pinHashFormat, parsePinHash, isBotswanaPhone, normalisePhone, formatBWP, formatMoney,
+    pinHashFormat, parsePinHash, botswanaPhoneDigits, isBotswanaPhone,
+    normalisePhone, phoneLocalDigits, formatBWP, formatMoney,
     isTestDestination, savingsProjection, TX_CATEGORIES, LOAN_STATUSES, walletBreakdown,
     validateWithdrawal, validatePayment, paymentOutcome, createWallet, recordTx,
     grantJoiningReward, requestDeposit, requestWithdrawal, requestPayment,

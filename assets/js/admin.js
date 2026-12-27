@@ -184,8 +184,8 @@ function render(){S=load();const app=$('#app');
 
   <div class="card">${sectionHead('Configuration','Receiving number, loan fee, joining-reward promotion and withdrawal minimum. Changes apply to the customer app on this device.')}
   <form id="configForm">
-  <label>Orange Money receiving number<span class="hint">Shown to customers for deposits. 00000000 is a test destination — do not send real money to it.</span>
-  <input name="orangeReceivingNumber" value="${esc(S.config.orangeReceivingNumber)}" inputmode="tel" required></label>
+  <label>Orange Money receiving number<span class="hint">Shown to customers for deposits. Enter the 8 digits after +267 (267XXXXXXXX and +267XXXXXXXX are also accepted). 00000000 is a test destination — do not send real money to it.</span>
+  <span class="phone-input"><span class="phone-prefix" aria-hidden="true">+267</span><input name="orangeReceivingNumber" type="tel" value="${esc(L.phoneLocalDigits(S.config.orangeReceivingNumber))}" inputmode="tel" autocomplete="tel-national" placeholder="71 092 161" maxlength="16" data-botswana-phone="1" aria-label="Orange Money receiving number, Botswana country code +267" required></span></label>
   <label>Loan fee % (shown transparently, not collected)<input name="feePercent" type="number" min="0" max="100" step="0.5" value="${esc(S.config.feePercent)}"></label>
   <div class="switch"><span>Joining reward promotion enabled<span class="hint" style="display:block">Off by default. When on, new accounts are credited the amount below at registration.</span></span>
   <input type="checkbox" name="promoEnabled" ${S.config.promoEnabled?'checked':''}></div>
@@ -263,6 +263,17 @@ function applyVerifiedEffects(t){
   }
 }
 function bind(){
+  document.querySelectorAll('[data-botswana-phone]').forEach(input=>{
+    const clean=()=>{
+      let digits=input.value.trim().replace(/[\s().-]/g,'');
+      if(digits.startsWith('+267'))digits=digits.slice(4);
+      else if(digits.startsWith('267')&&digits.length>8)digits=digits.slice(3);
+      digits=digits.replace(/\D/g,'');
+      if(input.value!==digits)input.value=digits;
+    };
+    input.addEventListener('input',clean);
+    clean();
+  });
   $('#exit').onclick=()=>{entered=false;sessionStorage.removeItem('zaka_admin');render();};
   document.querySelectorAll('[data-account]').forEach(b=>b.onclick=()=>{
     selectedAccountId=b.dataset.account;sessionStorage.setItem('zaka_admin_account',selectedAccountId);
@@ -297,7 +308,10 @@ function bind(){
     S.support.push({from:'admin',text,date:new Date().toISOString()});
     notify('Support reply',text);save();render();};
   $('#configForm').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
-    S.config.orangeReceivingNumber=String(d.orangeReceivingNumber||'00000000').trim()||'00000000';
+    const receiving=String(d.orangeReceivingNumber||'00000000').trim()||'00000000';
+    if(!L.isTestDestination(receiving)&&!L.isBotswanaPhone(receiving))
+      return toast('Enter the 8 digits after +267, or 00000000 for the test destination.');
+    S.config.orangeReceivingNumber=L.isTestDestination(receiving)?'00000000':L.normalisePhone(receiving);
     S.config.feePercent=Number(d.feePercent);
     S.config.promoEnabled=d.promoEnabled==='on';
     S.config.promoAmount=Number(d.promoAmount);
@@ -317,7 +331,7 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=8',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=9',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }

@@ -1,5 +1,5 @@
-const CACHE = "zaka-v8";
-const VERSION = "8";
+const CACHE = "zaka-v9";
+const VERSION = "9";
 const ASSETS = ["./", "./index.html", "./admin.html", "./offline.html", "./manifest.webmanifest",
   `./assets/css/app.css?v=${VERSION}`, `./assets/js/logic.js?v=${VERSION}`,
   `./assets/js/app.js?v=${VERSION}`, `./assets/js/admin.js?v=${VERSION}`,

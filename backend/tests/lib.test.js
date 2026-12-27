@@ -137,12 +137,15 @@ test('recovery token: raw token differs from stored hash', () => {
 });
 
 test('Botswana phone normalisation and masking', () => {
-  assert.equal(lib.normalizeBotswanaPhone('71234567'), '+26771234567');
-  assert.equal(lib.normalizeBotswanaPhone('+267 71 234 567'), '+26771234567');
-  assert.equal(lib.normalizeBotswanaPhone('26771234567'), '+26771234567');
-  assert.equal(lib.normalizeBotswanaPhone('071234567'), '+26771234567');
-  assert.equal(lib.normalizeBotswanaPhone('12345'), null);
-  assert.equal(lib.normalizeBotswanaPhone('+1 555 123 4567'), null);
+  // +267 is the default prefix; any eight digits after it are accepted.
+  for (const input of ['71092161', '26771092161', '+26771092161',
+    '+267 71 092 161', '71 092 161'])
+    assert.equal(lib.normalizeBotswanaPhone(input), '+26771092161', input);
+  assert.equal(lib.normalizeBotswanaPhone('01234567'), '+26701234567');
+  for (const input of ['', '7109216', '710921611', '+2677109216',
+    '+267710921611', '2677109216', '267710921611', '071092161',
+    '+1 555 123 4567'])
+    assert.equal(lib.normalizeBotswanaPhone(input), null, input);
   assert.equal(lib.normalizeBotswanaPhone(null), null);
   assert.equal(lib.maskPhone('+26771234567').endsWith('567'), true);
   assert.equal(lib.maskPhone('+26771234567').includes('71234'), false);

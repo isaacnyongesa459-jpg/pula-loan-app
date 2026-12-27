@@ -153,6 +153,15 @@ const PHOTO_FALLBACK="if(this.dataset.f){var f=this.dataset.f;this.removeAttribu
 function photo(key,cls){const ph=PHOTOS[key];if(!ph)return'';return `<img class="${cls||'photo'}" src="${ph[0]}" data-f="${ph[2]}" alt="${ph[1]}" loading="lazy" decoding="async" onerror="${PHOTO_FALLBACK}">`;}
 function photoCard(key,title,sub){const ph=PHOTOS[key];if(!ph)return'';return `<figure class="photo-card"><img src="${ph[0]}" data-f="${ph[2]}" alt="${ph[1]}" loading="lazy" decoding="async" onerror="${PHOTO_FALLBACK}"><figcaption>${title}<small>${sub}</small></figcaption></figure>`;}
 function field(label,name,type='text',val='',attrs=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${attrs}></label>`;}
+/* Botswana phone fields show +267 by default; the person only enters the
+   eight digits after it. Pasting/typing 267XXXXXXXX or +267XXXXXXXX is
+   also accepted and reduced to those eight digits by bindPhoneInputs(). */
+function phoneField(label,name,val='',attrs='',hint='Enter the 8 digits after +267.'){
+  return `<label>${label}${hint?`<span class="hint">${hint}</span>`:''}<span class="phone-input"><span class="phone-prefix" aria-hidden="true">+267</span><input name="${name}" type="tel" value="${esc(L.phoneLocalDigits(val))}" inputmode="tel" autocomplete="tel-national" placeholder="71 092 161" maxlength="16" data-botswana-phone="1" aria-label="${esc(label)}, Botswana country code +267" ${attrs}></span></label>`;
+}
+function loginIdentifierField(){
+  return `<label>Phone or email<span class="hint">For a phone number, enter the 8 digits after +267. You can also enter your email.</span><span class="phone-input"><span class="phone-prefix" aria-hidden="true">+267</span><input name="identifier" type="text" value="" autocomplete="username" placeholder="71 092 161 or you@example.com" maxlength="120" data-phone-or-email="1" aria-label="Phone number with Botswana country code +267, or email" required></span></label>`;
+}
 function formData(form){return Object.fromEntries(new FormData(form).entries());}
 function licensingDisclosure(){return `<div class="notice"><strong>Important disclosure:</strong> Zaka is operated by <strong>Zaka Company Limited</strong> in the <strong>Republic of Botswana</strong>. Contact: ${emailLink()}. Zaka's licensing status has <strong>not been independently verified</strong>, and no licence number is stated here. Nothing in this app is a claim that Zaka is licensed, insured, a bank, or affiliated or in partnership with Orange Money. Do not send money to any test destination or unverified number.</div>`;}
 function pendingModal(title,ref,amount,extra){
@@ -296,7 +305,7 @@ function vRegister(){const promo=S.config.promoEnabled;
   <p class="muted">Your new Zaka account starts with a balance of <strong>P0.00</strong>.${promo?` A joining reward of <strong>${L.formatBWP(S.config.promoAmount)}</strong> is currently enabled and will be credited on registration.`:' No joining reward is currently enabled.'}</p>
   <form id="registerForm">
   ${field('Full name','name','text','','required autocomplete="name" placeholder="Your full name"')}
-  ${field('Phone (+267)','phone','tel','','required inputmode="tel" autocomplete="tel" placeholder="+267 7X XXX XXX"')}
+  ${phoneField('Phone','phone','','required')}
   ${field('Email','email','email','','required autocomplete="email" placeholder="you@example.com"')}
   <label>Password<span class="hint">At least 8 characters. Stored as a salted hash on this device; server authentication applies when deployed.</span>
   <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
@@ -304,7 +313,7 @@ function vRegister(){const promo=S.config.promoEnabled;
   <label>Create 4-digit PIN<span class="hint">Used to log in and confirm sensitive changes. Never share it.</span>
   <input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
   <label>Confirm 4-digit PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
-  ${field('Orange Money number (+267)','orangeNumber','tel','','required inputmode="tel" placeholder="+267 7X XXX XXX"')}
+  ${phoneField('Orange Money number','orangeNumber','','required')}
   ${field('Orange Money account holder name','orangeHolder','text','','required placeholder="Name on the Orange Money account"')}
   <div class="switch"><span class="small">I agree to the <a href="#" data-action="legal" data-doc="terms">Terms and Conditions</a> and <a href="#" data-action="legal" data-doc="privacy">Privacy Policy</a>.</span>
   <input type="checkbox" name="agree" required aria-label="Agree to terms"></div>
@@ -317,7 +326,7 @@ function vLogin(){
   return `${logo()}<h1>Login</h1>
   <p class="muted">Enter your own phone number or email and your 4-digit PIN. Each person logs in with their own account.</p>
   <form id="loginForm">
-  ${field('Phone (+267) or email','identifier','text','','required autocomplete="username" placeholder="+267 7X XXX XXX or you@example.com"')}
+  ${loginIdentifierField()}
   <label>4-digit PIN</label>
   <div class="pinrow">${[0,1,2,3].map(i=>`<input class="pinbox" name="p${i}" type="password" inputmode="numeric" maxlength="1" autocomplete="off" aria-label="PIN digit ${i+1}">`).join('')}</div>
   <button class="btn">Login</button></form>
@@ -326,7 +335,7 @@ function vLogin(){
   <button class="btn secondary" data-action="nav" data-view="welcome">Back to home</button>`;}
 function vForgot(){return `${logo()}<h1>Forgot PIN</h1>
   <div class="notice">Honest recovery note: <strong>no SMS code is sent</strong> and no identity check is performed by this screen. On this device only, you can set a new PIN if the phone and email match the account stored here. Secure account recovery through the server applies when deployed; if you cannot recover access, contact support — see the <a href="#" data-action="legal" data-doc="support">Customer Support Policy</a>.</div>
-  <form id="forgotForm">${field('Phone (+267)','phone','tel','','required placeholder="+267 7X XXX XXX"')}
+  <form id="forgotForm">${phoneField('Phone','phone','','required')}
   ${field('Email on the account','email','email','','required')}
   <label>New 4-digit PIN<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
   <label>Confirm new PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
@@ -403,7 +412,7 @@ function vDeposit(){if(!depositDraft)depositDraft={reference:L.reference('ZK-DEP
   <div class="listitem"><span class="muted">Your unique deposit reference</span><strong>${esc(depositDraft.reference)}</strong></div>
   <form id="depositForm">
   ${field('Deposit amount (P)','amount','number',depositDraft.amount,'required min="1" step="0.01" inputmode="decimal"')}
-  ${field('Your Orange Money number used to send (+267)','sender','tel',S.user.orangeNumber||'+267','inputmode="tel"')}
+  ${phoneField('Your Orange Money number used to send','sender',S.user.orangeNumber||'')}
   ${field('Orange Money transaction ID (if you have sent)','providerRef','text','','placeholder="Helps verification"')}
   <p class="muted"><strong>How it works:</strong> submit this request to record it as <strong>Pending Verification</strong>. Your balance is <strong>not credited</strong> on submission — it is credited only after your payment is verified against the reference.${test?' Because the receiving number is currently a test destination, do not send any real money.':''}</p>
   <button class="btn" id="depositBtn">Submit deposit for verification</button></form>
@@ -447,7 +456,7 @@ function vTransfer(){
   <p class="muted">Request a transfer to an Orange Money number. Requests are recorded as <strong>Pending Verification</strong> — no money moves and your balance does not change until the transfer is verified.</p>
   <div class="card"><p>Available verified balance: <strong>${L.formatBWP(S.wallet)}</strong></p>
   <form id="transferForm"><label>Saved beneficiary<select name="beneficiary"><option value="">Choose saved beneficiary…</option>${favs}</select></label>
-  ${field('Recipient Orange Money number (+267)','number','tel',transferDraft.number||'','required placeholder="+267 7X XXX XXX"')}
+  ${phoneField('Recipient Orange Money number','number',transferDraft.number||'','','Choose a saved beneficiary above, or enter the 8 digits after +267.')}
   ${field('Amount (P)','amount','number',transferDraft.amount||'','required min="1" step="0.01"')}
   ${field('Description','description','text',transferDraft.description||'','placeholder="Optional"')}
   <button class="btn">Review transfer request</button></form></div>`;}
@@ -493,8 +502,8 @@ function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
    ${loanField('Full name *','name','text',d.name??u.name,'','required')}
    ${loanField('Date of birth','dob','date',d.dob??u.dob??'')}
    <label>Gender<select name="gender">${['Prefer not to say','Female','Male','Other'].map(o=>`<option ${d.gender===o?'selected':''}>${o}</option>`).join('')}</select></label>
-   ${loanField('Phone *','phone','tel',d.phone??u.phone,'Botswana +267','required inputmode="tel"')}
-   ${loanField('Alternative phone','altPhone','tel',d.altPhone||'','','inputmode="tel"')}
+   ${phoneField('Phone *','phone',d.phone??u.phone,'required')}
+   ${phoneField('Alternative phone','altPhone',d.altPhone||'','','Optional — enter the 8 digits after +267.')}
    ${loanField('Email address','email','email',d.email??u.email??'')}
    ${loanField('Residential address','address','text',d.address||'')}
    ${loanField('City / village','city','text',d.city||'')}
@@ -511,7 +520,7 @@ function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
    ${loanField('Source of income','incomeSource','text',d.incomeSource||'')}`;
   else if(loanStep===4)body=`<h2>Orange Money details</h2>
    <div class="info">The Orange Money number where an approved loan would be paid, subject to verification. Zaka does not check this account in the app.</div>
-   ${loanField('Orange Money phone number','mmNumber','tel',d.mmNumber??u.orangeNumber??u.phone,'','inputmode="tel"')}
+   ${phoneField('Orange Money phone number','mmNumber',d.mmNumber??u.orangeNumber??u.phone)}
    ${loanField('Account holder name','mmHolder','text',d.mmHolder??u.orangeHolder??u.name)}`;
   else if(loanStep===5)body=`<h2>Loan amount & repayment period</h2>
    ${loanField('Requested loan amount (P) *','amount','number',d.amount||'','Minimum P50.00','required min="50" step="0.01" inputmode="decimal" id="loanAmount"')}
@@ -655,7 +664,7 @@ function vAccounts(){const reg=registeredOrange();
   <button class="btn smallbtn danger" data-action="account-delete" data-i="${i}">Delete</button></span></div>`).join('')
   :'<p class="muted">No mobile money accounts yet.</p>'}
   <form id="accountForm">${field('Label','label','text','','required placeholder="e.g. My Orange Money"')}
-  ${field('Number (+267)','number','tel','','required placeholder="+267 7X XXX XXX"')}${field('Holder name','holder','text',S.user.name)}
+  ${phoneField('Number','number','','required')}${field('Holder name','holder','text',S.user.name)}
   <button class="btn">Add account</button></form></div>
   <div class="card"><h2>Favourite recipients</h2>
   ${S.favourites.length?S.favourites.map((f,i)=>`<div class="listitem"><div><strong>${esc(f.name)}</strong>
@@ -665,7 +674,7 @@ function vAccounts(){const reg=registeredOrange();
   <button class="btn smallbtn danger" data-action="fav-delete" data-i="${i}">Delete</button></span></div>`).join('')
   :'<p class="muted">No favourites yet. Favourites appear in Transfer.</p>'}
   <form id="favForm">${field('Favourite name','name','text','','required')}
-  ${field('Number (+267)','number','tel','','required placeholder="+267 7X XXX XXX"')}<button class="btn">Add favourite</button></form></div>
+  ${phoneField('Number','number','','required')}<button class="btn">Add favourite</button></form></div>
   <div class="card"><h2>Bank account</h2>
   <div class="notice"><strong>Not available.</strong> Zaka does not offer a bank account in this app, and its licensing status has not been independently verified. Your wallet balance is a Zaka account balance, not a bank deposit.</div></div>`;}
 function vTx(){const cats=['All',...L.TX_CATEGORIES];
@@ -762,7 +771,30 @@ function amountModal(title,action,label='Amount (P)'){
 function simpleFormModal(title,formId,fields,btn){
   modal(`<h2>${title}</h2><form id="${formId}">${fields}<button class="btn">${btn}</button></form>`);bindForms();}
 
+function bindPhoneInputs(){
+  document.querySelectorAll('[data-botswana-phone],[data-phone-or-email]').forEach(input=>{
+    const clean=()=>{
+      const raw=input.value.trim();
+      const wrap=input.closest('.phone-input');
+      // Login still accepts email: hide the +267 prefix once the person
+      // starts typing an email address instead of a phone number.
+      if(input.hasAttribute('data-phone-or-email')&&/[A-Za-z@]/.test(raw)){
+        if(wrap)wrap.classList.add('prefix-hidden');
+        return;
+      }
+      if(wrap)wrap.classList.remove('prefix-hidden');
+      let digits=raw.replace(/[\s().-]/g,'');
+      if(digits.startsWith('+267'))digits=digits.slice(4);
+      else if(digits.startsWith('267')&&digits.length>8)digits=digits.slice(3);
+      digits=digits.replace(/\D/g,'');
+      if(input.value!==digits)input.value=digits;
+    };
+    input.addEventListener('input',clean);
+    clean();
+  });
+}
 function bindForms(){
+  bindPhoneInputs();
   document.querySelectorAll('.pinbox').forEach((b,i,all)=>{
     b.addEventListener('input',()=>{b.value=b.value.replace(/\D/g,'').slice(0,1);if(b.value&&all[i+1])all[i+1].focus();});
     b.addEventListener('keydown',e=>{if(e.key==='Backspace'&&!b.value&&all[i-1])all[i-1].focus();});});
@@ -770,12 +802,12 @@ function bindForms(){
 
   on('#registerForm',async e=>{e.preventDefault();const d=formData(e.target);
     if(!d.name?.trim())return toast('Enter your full name');
-    if(!L.isBotswanaPhone(d.phone))return toast('Enter a valid Botswana number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.phone))return toast('Enter the 8 digits after +267 for your phone number.');
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email||''))return toast('Enter a valid email address');
     if((d.password||'').length<8)return toast('Password must be at least 8 characters');
     if(d.password!==d.password2)return toast('Passwords do not match');
     if(!L.isValidPin(d.pin)||d.pin!==d.pin2)return toast('PINs must match and be 4 digits');
-    if(!L.isBotswanaPhone(d.orangeNumber))return toast('Enter a registered Orange Money number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.orangeNumber))return toast('Enter the 8 digits after +267 for your Orange Money number.');
     if(!d.orangeHolder?.trim())return toast('Enter the Orange Money account holder name');
     if(L.isDuplicateAccount(DB.accounts,d.phone,d.email))
       return toast('An account with this phone number or email already exists. Please login instead.');
@@ -805,6 +837,8 @@ function bindForms(){
 
   on('#loginForm',async e=>{e.preventDefault();const d=formData(e.target);
     const pin=[d.p0,d.p1,d.p2,d.p3].join('');
+    if(!String(d.identifier||'').includes('@')&&!L.isBotswanaPhone(d.identifier))
+      return toast('Enter the 8 digits after +267, or enter your email.');
     const account=L.findAccount(DB.accounts,d.identifier);
     if(!account)return toast('No Zaka account found for that phone number or email. Create an account instead.');
     const parsed=L.parsePinHash(account.pin);
@@ -815,6 +849,8 @@ function bindForms(){
     if(pendingIntent==='loanApply'){pendingIntent=null;loanStep=1;go('loanApply');}else go('home');});
 
   on('#forgotForm',async e=>{e.preventDefault();const d=formData(e.target);
+    if(!L.isBotswanaPhone(d.phone))
+      return toast('Enter the 8 digits after +267 for your phone number.');
     const account=L.findAccount(DB.accounts,d.phone);
     if(!account||(d.email||'').trim().toLowerCase()!==(account.user.email||'').toLowerCase())
       return toast('Phone and email do not match an account on this device. No SMS code has been sent.');
@@ -827,6 +863,8 @@ function bindForms(){
   on('#depositForm',e=>{e.preventDefault();const d=formData(e.target),amt=Number(d.amount);
     if(S.suspended)return toast('Account suspended — contact support');
     if(!(amt>0))return toast('Enter a valid deposit amount');
+    if(d.sender&&!L.isBotswanaPhone(d.sender))
+      return toast('Enter the 8 digits after +267 for your Orange Money number.');
     const ref=depositDraft.reference;
     const t=addTx('Deposit','Deposits',amt,'Pending Verification',
       'Deposit '+ref+' to receiving number '+receivingNumber()+
@@ -848,7 +886,7 @@ function bindForms(){
 
   on('#orangeUpdateForm',async e=>{e.preventDefault();const d=formData(e.target),parsed=L.parsePinHash(S.pin);
     if(!parsed||await hashSecret(d.pin,parsed.salt)!==parsed.hash)return toast('PIN incorrect — number not updated');
-    if(!L.isBotswanaPhone(d.number))return toast('Enter a valid Botswana number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.number))return toast('Enter the 8 digits after +267 for your Orange Money number.');
     if(!d.holder?.trim())return toast('Enter the account holder name');
     const number=L.normalisePhone(d.number);
     S.user.orangeNumber=number;S.user.orangeHolder=d.holder.trim();
@@ -860,14 +898,26 @@ function bindForms(){
 
   on('#transferForm',e=>{e.preventDefault();const d=formData(e.target);
     const to=d.beneficiary||d.number;
-    if(!L.isBotswanaPhone(to))return toast('Enter a valid recipient number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(to))return toast('Enter the 8 digits after +267 for the recipient number.');
     const v=L.validatePayment(d.amount,S.wallet);if(!v.ok)return toast(v.error);
     reviewTransfer(d);});
 
   on('#loanStepForm',e=>{e.preventDefault();Object.assign(loanData,formData(e.target));
     const err=m=>{const el=$('#loanError');if(el)el.textContent=m;toast(m);};
-    if(loanStep===1&&(!loanData.name?.trim()||!loanData.phone?.trim()))
-      return err('Full name and phone are required.');
+    if(loanStep===1&&!loanData.name?.trim())
+      return err('Full name is required.');
+    if(loanStep===1&&!L.isBotswanaPhone(loanData.phone))
+      return err('Enter the 8 digits after +267 for your phone number.');
+    if(loanStep===1&&loanData.altPhone&&!L.isBotswanaPhone(loanData.altPhone))
+      return err('Enter the 8 digits after +267 for your alternative phone number.');
+    if(loanStep===1){
+      loanData.phone=L.normalisePhone(loanData.phone);
+      if(loanData.altPhone)loanData.altPhone=L.normalisePhone(loanData.altPhone);
+    }
+    if(loanStep===4&&loanData.mmNumber&&!L.isBotswanaPhone(loanData.mmNumber))
+      return err('Enter the 8 digits after +267 for your Orange Money number.');
+    if(loanStep===4&&loanData.mmNumber)
+      loanData.mmNumber=L.normalisePhone(loanData.mmNumber);
     if(loanStep===5&&!(Number(loanData.amount)>=50))
       return err('Enter a requested amount of at least P50.00.');
     if(loanStep<7){loanStep++;render();return;}
@@ -907,11 +957,11 @@ function bindForms(){
     notify('Reward code pending verification','Reference '+t.id+'. Points are credited only after verification.');
     save();render();toast('Submitted for verification — no points credited yet');});
   on('#accountForm',e=>{e.preventDefault();const d=formData(e.target);
-    if(!L.isBotswanaPhone(d.number))return toast('Enter a valid number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.number))return toast('Enter the 8 digits after +267.');
     S.accounts.push({label:d.label,number:L.normalisePhone(d.number),holder:d.holder,primary:!S.accounts.length});
     save();render();toast('Account added');});
   on('#favForm',e=>{e.preventDefault();const d=formData(e.target);
-    if(!L.isBotswanaPhone(d.number))return toast('Enter a valid number: +267 + 8 digits');
+    if(!L.isBotswanaPhone(d.number))return toast('Enter the 8 digits after +267.');
     S.favourites.push({name:d.name,number:L.normalisePhone(d.number)});save();render();toast('Favourite added');});
   on('#supportForm',e=>{e.preventDefault();const text=formData(e.target).text;
     S.support.push({from:'user',text,date:new Date().toISOString()});save();render();
@@ -935,6 +985,8 @@ function bindForms(){
     save();render();pendingModal(type+' submitted for verification',t.id,a);});
 
   on('#editProfileForm',e=>{e.preventDefault();const d=formData(e.target);
+    if(!L.isBotswanaPhone(d.phone))
+      return toast('Enter the 8 digits after +267 for your phone number.');
     const others=DB.accounts.filter(a=>a.id!==S.id);
     if(L.isDuplicateAccount(others,d.phone,d.email))
       return toast('That phone number or email belongs to another Zaka account on this device.');
@@ -952,10 +1004,14 @@ function bindForms(){
     const t=addTx('Goal saving: '+g.name,'Savings',-v.amount,'Pending Verification',
       'Awaiting verification. Goal and balances update only after verification.');
     save();closeModal();render();pendingModal('Goal saving submitted for verification',t.id,v.amount);});
-  on('#accountEditForm',e=>{e.preventDefault();
-    Object.assign(S.accounts[Number(e.target.dataset.i)],formData(e.target));save();closeModal();render();});
-  on('#favEditForm',e=>{e.preventDefault();
-    Object.assign(S.favourites[Number(e.target.dataset.i)],formData(e.target));save();closeModal();render();});
+  on('#accountEditForm',e=>{e.preventDefault();const d=formData(e.target);
+    if(!L.isBotswanaPhone(d.number))return toast('Enter the 8 digits after +267.');
+    d.number=L.normalisePhone(d.number);
+    Object.assign(S.accounts[Number(e.target.dataset.i)],d);save();closeModal();render();});
+  on('#favEditForm',e=>{e.preventDefault();const d=formData(e.target);
+    if(!L.isBotswanaPhone(d.number))return toast('Enter the 8 digits after +267.');
+    d.number=L.normalisePhone(d.number);
+    Object.assign(S.favourites[Number(e.target.dataset.i)],d);save();closeModal();render();});
   ['txSearch','txFrom','txTo'].forEach(id=>{const el=document.getElementById(id);
     if(el)el.addEventListener('input',renderTxList);});
   renderTxList();
@@ -974,7 +1030,7 @@ document.addEventListener('click',async e=>{
   else if(a==='add-money'){depositDraft={reference:L.reference('ZK-DEP'),amount:''};closeModal();go('deposit');}
   else if(a==='update-orange'){const reg=registeredOrange();
     simpleFormModal('Update registered Orange Money','orangeUpdateForm',
-    field('Orange Money number (+267)','number','tel',reg?.number||'+267','required inputmode="tel"')+
+    phoneField('Orange Money number','number',reg?.number||'','required')+
     field('Account holder name','holder','text',reg?.holder||S.user.name,'required')+
     '<label>Enter your PIN to confirm<input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>'+
     '<p class="muted small">Your PIN is checked on this device. The new number remains unverified until checked.</p>',
@@ -1028,18 +1084,18 @@ document.addEventListener('click',async e=>{
     simpleFormModal('Edit profile','editProfileForm',
     field('Full name','name','text',u.name,'required')+field('Username','username','text',u.username||'')+
     field('Date of birth','dob','date',u.dob||'')+field('Omang','omang','text',u.omang||'','data-sensitive="1" autocomplete="off"')+
-    field('Email','email','email',u.email||'')+field('Phone','phone','tel',u.phone),'Save profile');}
+    field('Email','email','email',u.email||'')+phoneField('Phone','phone',u.phone,'required'),'Save profile');}
   else if(a==='account-primary'){S.accounts.forEach((x,j)=>x.primary=j===i);save();render();}
   else if(a==='account-delete'){S.accounts.splice(i,1);
     if(S.accounts[0]&&!S.accounts.some(x=>x.primary))S.accounts[0].primary=true;save();render();}
   else if(a==='account-edit'){const x=S.accounts[i];
     simpleFormModal('Edit account','accountEditForm',field('Label','label','text',x.label)+
-    field('Number','number','tel',x.number)+field('Holder','holder','text',x.holder),'Save');
+    phoneField('Number','number',x.number,'required')+field('Holder','holder','text',x.holder),'Save');
     $('#accountEditForm').dataset.i=i;}
   else if(a==='fav-delete'){S.favourites.splice(i,1);save();render();}
   else if(a==='fav-edit'){const x=S.favourites[i];
     simpleFormModal('Edit favourite','favEditForm',field('Name','name','text',x.name)+
-    field('Number','number','tel',x.number),'Save');$('#favEditForm').dataset.i=i;}
+    phoneField('Number','number',x.number,'required'),'Save');$('#favEditForm').dataset.i=i;}
   else if(a==='fav-use'){transferDraft={number:S.favourites[i].number};S.permissionsSeen=true;save();go('transfer');}
   else if(a==='tx-filter'){txFilter=el.dataset.cat;render();}
   else if(a==='statement'){
@@ -1085,7 +1141,7 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=8',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=9',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }

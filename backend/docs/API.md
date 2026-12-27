@@ -47,7 +47,7 @@ returns an honest **503** `DATABASE_NOT_CONFIGURED`.
 
 | Method | Path | Auth | Body / notes |
 |---|---|---|---|
-| POST | `/api/auth/register` | – | `{fullName, phone, email, password (≥8), pin (4–6 digits), referralCode?, orangeMoneyNumber?, orangeMoneyHolder?}`. Password and PIN are scrypt-hashed. Phone normalised to `+2677XXXXXXX`. Creates UNVERIFIED profile + wallet at BWP 0 (P100 joining reward only if promo enabled+funded). 201. |
+| POST | `/api/auth/register` | – | `{fullName, phone, email, password (≥8), pin (4–6 digits), referralCode?, orangeMoneyNumber?, orangeMoneyHolder?}`. Password and PIN are scrypt-hashed. Phone normalised to `+267XXXXXXXX` (accepts the eight digits alone, `267XXXXXXXX`, or `+267XXXXXXXX`). Creates UNVERIFIED profile + wallet at BWP 0 (P100 joining reward only if promo enabled+funded). 201. |
 | POST | `/api/auth/login` | – | `{phone\|email\|identifier, password}` or `{phone, pin}` → `{token, user}`. |
 | POST | `/api/auth/logout` | user | Revokes the session server-side. 204. |
 | POST | `/api/auth/recovery/request` | – | `{email\|phone\|identifier}` → 202 `RECOVERY_DELIVERY_NOT_CONFIGURED`, `delivered:false`. A hashed 1-hour token is stored, but **no email/SMS is sent** — no delivery provider is configured, and the response says so. |

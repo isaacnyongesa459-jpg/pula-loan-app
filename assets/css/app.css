@@ -35,6 +35,12 @@ label .hint{display:block;font-weight:400;font-size:12.5px;margin-top:2px}
 input,select,textarea{width:100%;min-height:52px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:13px 14px}
 textarea{min-height:auto}input::placeholder,textarea::placeholder{color:#93A3B8}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--emerald);box-shadow:0 0 0 3px rgba(14,159,110,.16)}
+.phone-input{display:flex;align-items:stretch;margin-top:6px}
+.phone-prefix{display:flex;align-items:center;flex:0 0 auto;padding:0 13px;background:var(--surface2);color:var(--navy);border:1px solid var(--border);border-right:0;border-radius:12px 0 0 12px;font-weight:800;letter-spacing:.02em}
+.phone-input input{flex:1 1 auto;min-width:0;border-radius:0 12px 12px 0}
+.phone-input:focus-within .phone-prefix{border-color:var(--emerald);box-shadow:0 0 0 3px rgba(14,159,110,.16)}
+.phone-input.prefix-hidden .phone-prefix{display:none}
+.phone-input.prefix-hidden input{border-radius:12px}
 .field-error{color:var(--danger);font-size:13px;margin-top:6px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 @media(max-width:380px){.grid4{grid-template-columns:repeat(2,1fr)}}

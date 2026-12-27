@@ -210,7 +210,7 @@ function createRouter() {
   router.post('/auth/register', authLimiter, asyncH(async (req, res) => {
     const body = parse(registerSchema, req.body, res); if (!body) return;
     const phone = lib.normalizeBotswanaPhone(body.phone);
-    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana mobile number, e.g. +267 71 234 567.' });
+    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter the 8 digits after +267 for your phone number.' });
     const email = body.email.toLowerCase();
     const prisma = getPrisma();
     if (await prisma.user.findUnique({ where: { phone } })) {
@@ -222,7 +222,7 @@ function createRouter() {
     let referrer = null;
     if (body.referralCode) referrer = await prisma.user.findUnique({ where: { referralCode: body.referralCode.trim().toUpperCase() } });
     const orangeNumber = body.orangeMoneyNumber ? lib.normalizeBotswanaPhone(body.orangeMoneyNumber) : phone;
-    if (!orangeNumber) return res.status(400).json({ error: 'INVALID_ORANGE_MONEY_NUMBER', message: 'Enter a valid Botswana Orange Money number, e.g. +267 71 234 567.' });
+    if (!orangeNumber) return res.status(400).json({ error: 'INVALID_ORANGE_MONEY_NUMBER', message: 'Enter the 8 digits after +267 for your Orange Money number.' });
     const orangeHolder = body.orangeMoneyHolder || body.fullName;
     // P100 joining reward: credited ONLY if the admin promo config is
     // enabled AND flagged funded. Default is off, so balance starts at 0.
@@ -484,7 +484,7 @@ function createRouter() {
     }
     const receiving = lib.receivingDestination(await getReceivingNumber(prisma));
     const senderPhone = body.senderPhone ? lib.normalizeBotswanaPhone(body.senderPhone) : req.user.phone;
-    if (!senderPhone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana sender number.' });
+    if (!senderPhone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter the 8 digits after +267 for your Orange Money number.' });
     const request = await prisma.paymentRequest.create({ data: {
       userId: req.user.id, kind: 'DEPOSIT', status: 'PENDING_VERIFICATION',
       amountBwp: check.amount, reference: lib.generateReference('ZAKA-DEP'),
@@ -582,7 +582,7 @@ function createRouter() {
       return res.status(401).json({ error: 'INVALID_PIN', message: 'PIN incorrect — number not updated.' });
     }
     const number = lib.normalizeBotswanaPhone(body.number);
-    if (!number) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana number, e.g. +267 71 234 567.' });
+    if (!number) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter the 8 digits after +267.' });
     const prisma = getPrisma();
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: req.user.id },
@@ -613,7 +613,7 @@ function createRouter() {
     }
     const prisma = getPrisma();
     const phone = lib.normalizeBotswanaPhone(body.recipientPhone);
-    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana mobile number.' });
+    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter the 8 digits after +267 for the recipient number.' });
     if (phone === req.user.phone) return res.status(400).json({ error: 'SELF_TRANSFER', message: 'You cannot transfer to yourself.' });
     const existing = await findIdempotentTx(prisma, req.user.id, body.idempotencyKey);
     if (existing) {
@@ -673,7 +673,7 @@ function createRouter() {
   router.post('/beneficiaries', requireAuth, asyncH(async (req, res) => {
     const body = parse(z.object({ name: z.string().trim().min(2).max(100), phone: z.string().min(8).max(20) }), req.body, res); if (!body) return;
     const phone = lib.normalizeBotswanaPhone(body.phone);
-    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter a valid Botswana mobile number.' });
+    if (!phone) return res.status(400).json({ error: 'INVALID_PHONE', message: 'Enter the 8 digits after +267 for the recipient number.' });
     const b = await getPrisma().beneficiary.upsert({
       where: { userId_phone: { userId: req.user.id, phone } },
       create: { userId: req.user.id, name: body.name, phone }, update: { name: body.name },
@@ -1384,7 +1384,7 @@ function createRouter() {
       : lib.normalizeBotswanaPhone(body.number);
     if (!number) {
       return res.status(400).json({ error: 'INVALID_PHONE',
-        message: 'Enter a valid Botswana Orange Money receiving number, or 00000000 to restore the flagged test destination.' });
+        message: 'Enter the 8 digits after +267, or 00000000 to restore the flagged test destination.' });
     }
     const prisma = getPrisma();
     await setConfig(prisma, req, 'orange_money_receiving_number', number);

@@ -31,7 +31,7 @@ test('Zaka branding and company details everywhere', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v8/);
+  assert.match(read('service-worker.js'), /zaka-v9/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -185,8 +185,21 @@ test('loan statuses, masking, PIN, phone, money format', () => {
   assert.ok(L.isValidPin('1234') && !L.isValidPin('123'));
   assert.deepEqual(L.parsePinHash(L.pinHashFormat('deadbeef', 'salt1')),
     { algo: 'sha256', salt: 'salt1', hash: 'deadbeef' });
-  assert.ok(L.isBotswanaPhone('+26771234567') && !L.isBotswanaPhone('+267123'));
-  assert.equal(L.normalisePhone('71234567'), '+26771234567');
+  // +267 is the default prefix: the eight remaining digits alone,
+  // 267XXXXXXXX and +267XXXXXXXX all normalise the same way, with no
+  // restriction on the first of the eight digits.
+  for (const input of ['71092161', '26771092161', '+26771092161',
+    '+267 71 092 161', '71 092 161'])
+    assert.equal(L.normalisePhone(input), '+26771092161', input);
+  assert.ok(L.isBotswanaPhone('+26771092161'));
+  assert.ok(L.isBotswanaPhone('01234567'));
+  assert.equal(L.normalisePhone('01234567'), '+26701234567');
+  assert.equal(L.phoneLocalDigits('+26771092161'), '71092161');
+  assert.equal(L.phoneLocalDigits('26771092161'), '71092161');
+  assert.equal(L.phoneLocalDigits('71092161'), '71092161');
+  for (const input of ['', '7109216', '710921611', '+2677109216',
+    '+267710921611', '2677109216', '267710921611', '71O92161', '+267'])
+    assert.equal(L.isBotswanaPhone(input), false, input);
   assert.equal(L.formatBWP(0), 'P0.00');
   assert.equal(L.formatBWP(1234.5), 'P1,234.50');
   assert.equal(L.savingsProjection(1000, 0, 12, 0).projected, 1000);
@@ -243,17 +256,17 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(sw, /skipWaiting/);
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     const js = read(f);
-    assert.ok(js.includes("register('service-worker.js?v=8',{updateViaCache:'none'})"), f);
+    assert.ok(js.includes("register('service-worker.js?v=9',{updateViaCache:'none'})"), f);
     assert.ok(js.includes('reg.update()'), f);
     assert.ok(js.includes("'controllerchange'"), f);
     assert.ok(js.includes('swReloaded'), f);
   }
   for (const f of ['index.html', 'admin.html', 'offline.html'])
-    assert.ok(read(f).includes('assets/css/app.css?v=8'), f);
-  assert.ok(read('index.html').includes('assets/js/app.js?v=8'));
-  assert.ok(read('index.html').includes('assets/js/logic.js?v=8'));
-  assert.ok(read('admin.html').includes('assets/js/admin.js?v=8'));
-  assert.ok(read('admin.html').includes('assets/js/logic.js?v=8'));
+    assert.ok(read(f).includes('assets/css/app.css?v=9'), f);
+  assert.ok(read('index.html').includes('assets/js/app.js?v=9'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=9'));
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=9'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=9'));
 });
 
 test('multi-account: separate people, isolation, logout clears session, no default', () => {
@@ -288,17 +301,31 @@ test('multi-account: separate people, isolation, logout clears session, no defau
   assert.equal(L.findAccount(store.accounts, '+267 71 234 567').id, a.id);
   assert.equal(L.findAccount(store.accounts, 'B@Example.com').id, b.id);
   assert.equal(L.findAccount(store.accounts, '+26770000000'), null);
+  const c = mk('ZK-ACC-C', 'Person C', L.normalisePhone('71092161'), 'c@example.com');
+  assert.equal(L.addAccount(store, c).ok, true);
+  for (const input of ['71092161', '26771092161', '+26771092161'])
+    assert.equal(L.findAccount(store.accounts, input).id, c.id, input);
   // App wiring: welcome always offers Login + Create Account, login asks
   // for the person's own number/email (blank, never pre-filled/default),
   // logout clears session and returns to welcome, no auto-login.
   const app = read('assets/js/app.js');
   assert.ok(app.includes('Different people can use Zaka on this device'));
-  assert.ok(app.includes("field('Phone (+267) or email','identifier'"));
+  // Phone fields show +267 by default and ask only for the eight digits
+  // after it; login keeps email as an alternative.
+  assert.ok(app.includes('class="phone-prefix"'));
+  assert.ok(app.includes('> +267</span>') || app.includes('>+267</span>'));
+  assert.ok(app.includes("phoneField('Phone','phone'"));
+  assert.ok(app.includes("phoneField('Orange Money number','orangeNumber'"));
+  assert.ok(app.includes("phoneField('Recipient Orange Money number','number'"));
+  assert.ok(app.includes('${loginIdentifierField()}'));
+  assert.ok(app.includes('data-phone-or-email="1"'));
+  assert.ok(app.includes('bindPhoneInputs()'));
+  assert.ok(read('assets/js/admin.js').includes('class="phone-prefix"'));
   assert.ok(app.includes('L.clearSession(DB)'));
   assert.ok(app.includes("go('welcome')"));
   assert.ok(app.includes("view='welcome'"));
   assert.doesNotMatch(app, /Welcome back, \$\{esc\(S\.user/); // no default person on login
-  assert.doesNotMatch(app, /field\('Phone \(\+267\)','phone','tel','\+267'/); // not pre-filled
+  assert.doesNotMatch(app, /phoneField\('Phone','phone','\+267'/); // prefix is visual, not a pre-filled number
   assert.ok(app.includes('An account with this phone number or email already exists'));
 });
 
