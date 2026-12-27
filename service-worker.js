@@ -1,10 +1,7 @@
-const CACHE = "zaka-v2";
+const CACHE = "zaka-v3";
 const ASSETS = ["./", "./index.html", "./admin.html", "./offline.html", "./manifest.webmanifest",
   "./assets/css/app.css", "./assets/js/logic.js", "./assets/js/app.js", "./assets/js/admin.js",
-  "./icons/icon.svg", "./icons/icon-192.png", "./icons/icon-512.png",
-  "./assets/images/gaborone.webp", "./assets/images/cattle.webp", "./assets/images/farming.webp",
-  "./assets/images/flag.webp", "./assets/images/landscape.webp", "./assets/images/market.webp",
-  "./assets/images/education.webp", "./assets/images/road.webp"];
+  "./icons/icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });

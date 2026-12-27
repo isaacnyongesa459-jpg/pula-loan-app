@@ -27,7 +27,7 @@ test('Zaka branding everywhere, no old brand', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v2/);
+  assert.match(read('service-worker.js'), /zaka-v3/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -213,4 +213,10 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(css, /html\[data-theme="dark"\]/);
   assert.doesNotMatch(app, /demo-banner|DEMO MODE/);
   assert.ok(fs.existsSync(path.join(root, 'IMAGE-CREDITS.md')));
+  // Live-host resilience: Commons fallback for photos, no binary precache,
+  // overflow guard, accessible current-page nav.
+  assert.ok(app.includes('Special:FilePath'), 'Wikimedia fallback');
+  assert.ok(app.includes('aria-current'), 'nav aria-current');
+  assert.match(css, /overflow-x:hidden/);
+  assert.doesNotMatch(read('service-worker.js'), /\.webp|icon-192\.png/);
 });

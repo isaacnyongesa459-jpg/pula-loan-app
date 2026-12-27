@@ -94,9 +94,22 @@ async function hashSecret(secret,salt){const data=new TextEncoder().encode(salt+
 function initials(n){return String(n||'Z').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'Z';}
 function statusPill(s){const c=/^approved$|verified|completed|credited|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
 function logo(){return `<div class="logo"><div class="logo-mark">Z</div><div><strong>Zaka</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>`;}
-const PHOTOS={gaborone:['assets/images/gaborone.webp','Gaborone, capital of Botswana'],cattle:['assets/images/cattle.webp','Cattle farming in Botswana'],farming:['assets/images/farming.webp','Farming in Botswana'],flag:['assets/images/flag.webp','The national flag of Botswana'],landscape:['assets/images/landscape.webp','Botswana landscape'],market:['assets/images/market.webp','Small business in Botswana'],education:['assets/images/education.webp','Education in Botswana'],road:['assets/images/road.webp','Roads and transport in Botswana']};
-function photo(key,cls){const ph=PHOTOS[key];if(!ph)return'';return `<img class="${cls||'photo'}" src="${ph[0]}" alt="${ph[1]}" loading="lazy" onerror="this.remove()">`;}
-function photoCard(key,title,sub){const ph=PHOTOS[key];if(!ph)return'';return `<figure class="photo-card"><img src="${ph[0]}" alt="${ph[1]}" loading="lazy" onerror="this.closest('figure').remove()"><figcaption>${title}<small>${sub}</small></figcaption></figure>`;}
+/* Real Botswana photographs (Wikimedia Commons, credits in IMAGE-CREDITS.md).
+   Local WebP first; if a binary asset is missing on the host, fall back to the
+   same Commons file so the live site never shows broken imagery. */
+const COMMONS='https://commons.wikimedia.org/wiki/Special:FilePath/';
+const PHOTOS={
+ gaborone:['assets/images/gaborone.webp','Gaborone, capital of Botswana',COMMONS+'Gaborone_Main_Mall_20200211.jpg?width=1200'],
+ cattle:['assets/images/cattle.webp','Cattle farming in Botswana',COMMONS+'Cattle_in_side_the_kraal.jpg?width=1200'],
+ farming:['assets/images/farming.webp','Farming in Botswana',COMMONS+'This_image_shows_the_beautiful_landscape_of_a_farmland_in_Mookane%2C_Botswana._The_are_green_crops_showing_maize_or_African_corn%2C_morogo_including_the_beautiful_Botswana_sunset.jpg?width=1200'],
+ flag:['assets/images/flag.webp','The national flag of Botswana',COMMONS+'Botswana_flag.jpg?width=1200'],
+ landscape:['assets/images/landscape.webp','Botswana landscape',COMMONS+'Dusk_over_Okavango.jpg?width=1200'],
+ market:['assets/images/market.webp','Small business in Botswana',COMMONS+'Gaborone%2C_Main_mall_vegetable_market_business.jpg?width=1200'],
+ education:['assets/images/education.webp','Education in Botswana',COMMONS+'St._Joseph%27s_College_students.JPG?width=1200'],
+ road:['assets/images/road.webp','Roads and transport in Botswana',COMMONS+'A1_road_Botswana.jpg?width=1200']};
+const PHOTO_FALLBACK="if(this.dataset.f){var f=this.dataset.f;this.removeAttribute('data-f');this.src=f}else{var c=this.closest('figure');if(c)c.remove();else this.remove()}";
+function photo(key,cls){const ph=PHOTOS[key];if(!ph)return'';return `<img class="${cls||'photo'}" src="${ph[0]}" data-f="${ph[2]}" alt="${ph[1]}" loading="lazy" decoding="async" onerror="${PHOTO_FALLBACK}">`;}
+function photoCard(key,title,sub){const ph=PHOTOS[key];if(!ph)return'';return `<figure class="photo-card"><img src="${ph[0]}" data-f="${ph[2]}" alt="${ph[1]}" loading="lazy" decoding="async" onerror="${PHOTO_FALLBACK}"><figcaption>${title}<small>${sub}</small></figcaption></figure>`;}
 function field(label,name,type='text',val='',attrs=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(val)}" ${attrs}></label>`;}
 function formData(form){return Object.fromEntries(new FormData(form).entries());}
 function licensingDisclosure(){return `<div class="notice"><strong>Important disclosure:</strong> Zaka's operator details and licensing status are <strong>[TO BE COMPLETED]</strong> and have <strong>not been verified</strong>. Nothing in this app is a claim that Zaka is licensed, insured, a bank, or affiliated with Orange Money. Do not send money to any number shown here until the operator, licensing and receiving account have been verified through official channels.</div>`;}
@@ -111,7 +124,7 @@ function renderNav(){
   const nav=$('#bottomNav');
   const show=S.user&&!S.locked&&!['welcome','register','login','forgot','legal'].includes(view);
   nav.hidden=!show;
-  nav.innerHTML=NAV.map(([v,ic,label])=>`<button class="${view===v?'active':''}" data-action="nav" data-view="${v}"><span>${ic}</span>${label}</button>`).join('');
+  nav.innerHTML=NAV.map(([v,ic,label])=>`<button class="${view===v?'active':''}" data-action="nav" data-view="${v}" aria-label="${label}"${view===v?' aria-current="page"':''}><span aria-hidden="true">${ic}</span>${label}</button>`).join('');
 }
 function go(v){view=v;render();window.scrollTo(0,0);}
 function render(){reload();renderNav();const app=$('#app');
@@ -323,7 +336,7 @@ function vWallet(){const b=L.walletBreakdown(S.transactions);const rows=[
   ['Transfers (verified)',b.transfers],['Bills & airtime (verified)',b.bills+b.airtime],
   ['Pending Verification (not yet money moved)',b.pendingVerification],
   ['Pending Processing withdrawals (not yet deducted)',b.pendingProcessing]];
-  return `<h1>Wallet Details</h1>
+  return `<h1>Wallet Details</h1>${photoCard('landscape','Your money, clearly tracked','Verified balance only — pending requests are shown separately.')}
   <div class="card wallet"><span class="muted">Available verified balance</span><div class="balance">${L.formatBWP(S.wallet)}</div>
   <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div></div>
   <div class="card"><h2>Wallet breakdown</h2>
@@ -615,7 +628,7 @@ function renderTxList(){const el=$('#txList');if(!el)return;
   const q=($('#txSearch')?.value||'').toLowerCase(),from=$('#txFrom')?.value,to=$('#txTo')?.value;
   const list=S.transactions.filter(t=>(txFilter==='All'||t.category===txFilter)&&
     (!q||JSON.stringify(t).toLowerCase().includes(q))&&(!from||t.date.slice(0,10)>=from)&&(!to||t.date.slice(0,10)<=to));
-  el.innerHTML=list.length?list.map(txRow).join(''):'<p class="muted">No transactions found</p>';}
+  el.innerHTML=list.length?list.map(txRow).join(''):'<div class="empty"><span class="big">🧾</span>No transactions found</div>';}
 function vNotifications(){return `<h1>Notifications</h1>
   <button class="btn secondary" data-action="notif-read-all">Mark all read</button>
   <div class="card">${S.notifications.length?S.notifications.map((n,i)=>`<div class="listitem"><div>
