@@ -1,15 +1,1 @@
-{
-  "name": "Zaka — Your Money. Your Opportunities.",
-  "short_name": "Zaka",
-  "description": "Zaka: loans, wallet, transfers and savings goals in Botswana. Your Money. Your Opportunities.",
-  "start_url": "./index.html",
-  "scope": "./",
-  "display": "standalone",
-  "background_color": "#F2F6FA",
-  "theme_color": "#062A5E",
-  "icons": [
-    {"src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
-    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
-  ]
-}
+{"background_color":"#F2F6FA","categories":["finance"],"description":"Zaka: loans, wallet, transfers and savings goals in Botswana. Your Money. Your Opportunities.","dir":"ltr","display":"standalone","display_override":["standalone","minimal-ui"],"icons":[{"purpose":"any","sizes":"any","src":"icons/icon.svg","type":"image/svg+xml"},{"purpose":"any maskable","sizes":"192x192","src":"icons/icon-192.png","type":"image/png"},{"purpose":"any maskable","sizes":"512x512","src":"icons/icon-512.png","type":"image/png"}],"id":"./index.html","lang":"en","name":"Zaka — Your Money. Your Opportunities.","orientation":"portrait","prefer_related_applications":false,"scope":"./","short_name":"Zaka","shortcuts":[{"icons":[{"sizes":"192x192","src":"icons/icon-192.png","type":"image/png"}],"name":"Apply for a loan","short_name":"Apply","url":"./index.html?view=loanApply"},{"icons":[{"sizes":"192x192","src":"icons/icon-192.png","type":"image/png"}],"name":"My Loans","short_name":"My Loans","url":"./index.html?view=loans"},{"icons":[{"sizes":"192x192","src":"icons/icon-192.png","type":"image/png"}],"name":"Wallet","short_name":"Wallet","url":"./index.html?view=wallet"}],"start_url":"./index.html","theme_color":"#062A5E"}

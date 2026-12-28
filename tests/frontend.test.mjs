@@ -31,7 +31,7 @@ test('Zaka branding and company details everywhere', () => {
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.short_name, 'Zaka');
   assert.equal(manifest.start_url, './index.html');
-  assert.match(read('service-worker.js'), /zaka-v9/);
+  assert.match(read('service-worker.js'), /zaka-v10/);
 });
 
 test('no demo labels, safeguards retained', () => {
@@ -98,9 +98,12 @@ test('legal pages present with company details, no placeholders or licensed/insu
 test('config defaults: promo off, P100 amount, P200 min, 20% fee, test destination', () => {
   assert.deepEqual({ ...L.DEFAULT_CONFIG }, {
     feePercent: 20, promoEnabled: false, promoAmount: 100,
-    withdrawalMin: 200, orangeReceivingNumber: '00000000', rewardAmount: 50,
+    withdrawalMin: 200, withdrawalMax: 50000,
+    orangeReceivingNumber: '0000000000', rewardAmount: 50,
   });
-  assert.ok(L.isTestDestination('00000000'));
+  assert.equal(L.DEMO_PAYMENT_NUMBER, '0000000000');
+  assert.ok(L.isTestDestination('0000000000'));
+  assert.ok(L.isTestDestination('00000000')); // legacy value still labelled test
   assert.ok(!L.isTestDestination('71234567'));
   assert.deepEqual(L.feeBreakdown(1000), { amount: 1000, feePercent: 20, fee: 200, net: 800, totalRepayable: 1000 });
   assert.equal(L.feeBreakdown(500, 10).fee, 50);
@@ -180,7 +183,8 @@ test('transfers/bills/airtime/savings/rewards stay pending, no fake success', ()
 });
 
 test('loan statuses, masking, PIN, phone, money format', () => {
-  assert.deepEqual(L.LOAN_STATUSES, ['Submitted', 'Under Review', 'Approved', 'Rejected']);
+  assert.deepEqual(L.LOAN_STATUSES, ['Pending Approval', 'Approved – Not Disbursed',
+    'Disbursed', 'Rejected', 'On Hold']);
   assert.equal(L.mask('123456789'), '••••••789');
   assert.ok(L.isValidPin('1234') && !L.isValidPin('123'));
   assert.deepEqual(L.parsePinHash(L.pinHashFormat('deadbeef', 'salt1')),
@@ -213,7 +217,7 @@ test('app safeguards copy: pending states, fee not collected, unverified', () =>
     'fee is not collected', 'Fee collection is disabled pending authorisation',
     'Identity Unverified', 'no SMS code is sent', 'P0.00',
     'not credited', 'not deducted', 'No guaranteed returns',
-    '00000000', 'test destination'])
+    '0000000000', 'test destination'])
     assert.ok(app.toLowerCase().includes(s.toLowerCase()), s);
   // registration fields
   for (const s of ['Full name', 'Email', 'Password', 'Orange Money number',
@@ -223,8 +227,8 @@ test('app safeguards copy: pending states, fee not collected, unverified', () =>
 
 test('admin: verify/process/config/support present', () => {
   const admin = read('assets/js/admin.js');
-  for (const s of ['Users', 'Loan review', 'Approve', 'Reject',
-    'Payments to verify', 'Withdrawals to process', 'Process withdrawal',
+  for (const s of ['Users', 'Loan applications', 'Approve', 'Reject',
+    'Payments to verify', 'Withdrawals', 'Start processing',
     'orangeReceivingNumber', 'promoEnabled', 'promoAmount', 'withdrawalMin',
     'feePercent', 'Support inbox', 'test destination'])
     assert.ok(admin.toLowerCase().includes(s.toLowerCase()), s);
@@ -232,8 +236,8 @@ test('admin: verify/process/config/support present', () => {
 
 test('redesign: nav, theme toggle, education, about, photos', () => {
   const app = read('assets/js/app.js'), css = read('assets/css/app.css');
-  for (const s of ["'home','⌂','Home'", "'loans','▣','Loans'", "'wallet','◉','Wallet'",
-    "'transactions','🧾','Transactions'", "'profile','👤','Profile'",
+  for (const s of ["'home','⌂','Home'", "'loanApply','＋','Apply'", "'loans','▣','My Loans'",
+    "'wallet','◉','Wallet'", "'profile','👤','Profile'",
     'Financial education', 'About Zaka', 'data-action="theme"',
     'assets/images/gaborone.webp', 'loading="lazy"', 'IMAGE-CREDITS.md'])
     assert.ok(app.includes(s), s);
@@ -254,19 +258,21 @@ test('redesign: nav, theme toggle, education, about, photos', () => {
   assert.match(sw, /cache: "no-cache"/);
   assert.match(sw, /cache: "reload"/);
   assert.match(sw, /skipWaiting/);
+  const appJs = read('assets/js/app.js');
+  assert.ok(appJs.includes("register('service-worker.js?v=10',{updateViaCache:'none'})"));
   for (const f of ['assets/js/app.js', 'assets/js/admin.js']) {
     const js = read(f);
-    assert.ok(js.includes("register('service-worker.js?v=9',{updateViaCache:'none'})"), f);
     assert.ok(js.includes('reg.update()'), f);
     assert.ok(js.includes("'controllerchange'"), f);
     assert.ok(js.includes('swReloaded'), f);
   }
-  for (const f of ['index.html', 'admin.html', 'offline.html'])
-    assert.ok(read(f).includes('assets/css/app.css?v=9'), f);
-  assert.ok(read('index.html').includes('assets/js/app.js?v=9'));
-  assert.ok(read('index.html').includes('assets/js/logic.js?v=9'));
-  assert.ok(read('admin.html').includes('assets/js/admin.js?v=9'));
-  assert.ok(read('admin.html').includes('assets/js/logic.js?v=9'));
+  assert.ok(read('index.html').includes('assets/css/app.css?v=10'));
+  assert.ok(read('index.html').includes('assets/js/app.js?v=10'));
+  assert.ok(read('index.html').includes('assets/js/logic.js?v=10'));
+  for (const f of ['admin.html', 'offline.html'])
+    assert.ok(read(f).includes('assets/css/app.css?v=10'), f);
+  assert.ok(read('admin.html').includes('assets/js/admin.js?v=10'));
+  assert.ok(read('admin.html').includes('assets/js/logic.js?v=10'));
 });
 
 test('multi-account: separate people, isolation, logout clears session, no default', () => {
@@ -323,7 +329,7 @@ test('multi-account: separate people, isolation, logout clears session, no defau
   assert.ok(read('assets/js/admin.js').includes('class="phone-prefix"'));
   assert.ok(app.includes('L.clearSession(DB)'));
   assert.ok(app.includes("go('welcome')"));
-  assert.ok(app.includes("view='welcome'"));
+  assert.ok(app.includes("view='splash'")); // splash auto-transitions to welcome/home
   assert.doesNotMatch(app, /Welcome back, \$\{esc\(S\.user/); // no default person on login
   assert.doesNotMatch(app, /phoneField\('Phone','phone','\+267'/); // prefix is visual, not a pre-filled number
   assert.ok(app.includes('An account with this phone number or email already exists'));
@@ -342,4 +348,255 @@ test('copy/paste disabled: selection off, sensitive fields blocked', () => {
   }
   // No copy-to-clipboard feature remains.
   assert.doesNotMatch(read('assets/js/app.js'), /clipboard\.writeText|Copy invitation code/);
+});
+
+test('loan workflow: legacy mapping, guards, no credit on approval', () => {
+  assert.equal(L.normalizeLoanStatus('Submitted'), 'Pending Approval');
+  assert.equal(L.normalizeLoanStatus('Under Review'), 'Pending Approval');
+  assert.equal(L.normalizeLoanStatus('Approved'), 'Approved – Not Disbursed');
+  assert.equal(L.normalizeLoanStatus('Disbursed'), 'Disbursed');
+  assert.equal(L.normalizeLoanStatus('nonsense'), 'Pending Approval');
+  const loan = { id: 'ZK-1', amount: 1000, status: 'Submitted', history: [] };
+  const w = L.createWallet();
+  // Cannot skip approval, cannot disburse via generic transition.
+  assert.equal(L.transitionLoan(loan, 'Disbursed').ok, false);
+  assert.equal(L.disburseLoan(loan, w).ok, false);
+  const ap = L.approveLoan(loan, { actor: 'admin' });
+  assert.equal(ap.ok, true);
+  assert.equal(loan.status, 'Approved – Not Disbursed');
+  assert.equal(ap.credited, 0);
+  assert.equal(w.balance, 0); // approval NEVER credits the wallet
+  assert.equal(ap.notification.type, 'awaiting_disbursement');
+  assert.equal(L.approveLoan(loan).duplicate, true);
+  // History recorded with from/to.
+  assert.equal(loan.history.at(-1).from, 'Pending Approval');
+  assert.equal(loan.history.at(-1).to, 'Approved – Not Disbursed');
+});
+
+test('disburse once: idempotent credit, final state', () => {
+  const loan = { id: 'ZK-2', amount: 2500, status: 'Approved', history: [] };
+  const w = L.createWallet();
+  const d = L.disburseLoan(loan, w);
+  assert.equal(d.ok, true);
+  assert.equal(d.credited, 2500);
+  assert.equal(w.balance, 2500);
+  assert.equal(loan.status, 'Disbursed');
+  assert.equal(w.transactions[0].category, 'Loans');
+  assert.equal(w.transactions[0].status, 'Completed');
+  const again = L.disburseLoan(loan, w);
+  assert.equal(again.duplicate, true);
+  assert.equal(again.credited, 0);
+  assert.equal(w.balance, 2500); // no double credit
+  assert.equal(L.transitionLoan(loan, 'Rejected', { reason: 'x' }).ok, false);
+  assert.equal(L.walletBreakdown(w.transactions).loansReceived, 2500);
+});
+
+test('reject/hold require a reason; hold resumes to prior state', () => {
+  const loan = { id: 'ZK-3', amount: 500, status: 'Pending Approval', history: [] };
+  assert.equal(L.rejectLoan(loan).ok, false);
+  assert.equal(L.rejectLoan(loan, '  ').ok, false);
+  assert.equal(L.holdLoan(loan).ok, false);
+  assert.equal(loan.status, 'Pending Approval');
+  const hold = L.requestLoanInfo(loan, 'Proof of income needed');
+  assert.equal(hold.ok, true);
+  assert.equal(loan.status, 'On Hold');
+  assert.equal(hold.notification.type, 'info_required');
+  assert.equal(L.resumeLoan(loan).ok, true);
+  assert.equal(loan.status, 'Pending Approval');
+  const rej = L.rejectLoan(loan, 'Insufficient income');
+  assert.equal(rej.ok, true);
+  assert.equal(loan.decisionReason, 'Insufficient income');
+  assert.equal(rej.notification.type, 'loan_rejected');
+  assert.equal(L.approveLoan(loan).ok, false); // rejected is final
+  // Held after approval resumes to Approved – Not Disbursed, not before.
+  const l2 = { id: 'ZK-4', amount: 800, status: 'Pending Approval', history: [] };
+  L.approveLoan(l2);
+  L.holdLoan(l2, 'Verify Orange Money number');
+  assert.equal(L.resumeLoan(l2).ok, true);
+  assert.equal(l2.status, 'Approved – Not Disbursed');
+});
+
+test('funding: reserve on approval, available drops on disbursement', () => {
+  const f = L.createFunding(10000);
+  assert.deepEqual(L.fundingSummary(f), { totalFunding: 10000, availableFunding: 10000,
+    reservedFunding: 0, disbursedFunding: 0, unreservedFunding: 10000 });
+  const loan = { id: 'ZK-5', amount: 4000, status: 'Pending Approval', history: [] };
+  assert.equal(L.approveLoan(loan, { funding: f }).ok, true);
+  let s = L.fundingSummary(f);
+  assert.equal(s.reservedFunding, 4000);
+  assert.equal(s.availableFunding, 10000); // reserved, not yet paid out
+  assert.equal(s.unreservedFunding, 6000);
+  // A second approval beyond unreserved funding is refused, loan untouched.
+  const big = { id: 'ZK-6', amount: 7000, status: 'Pending Approval', history: [] };
+  assert.equal(L.approveLoan(big, { funding: f }).ok, false);
+  assert.equal(big.status, 'Pending Approval');
+  const w = L.createWallet();
+  assert.equal(L.disburseLoan(loan, w, { funding: f }).ok, true);
+  s = L.fundingSummary(f);
+  assert.equal(s.availableFunding, 6000); // reduced on disbursement
+  assert.equal(s.reservedFunding, 0);
+  assert.equal(s.disbursedFunding, 4000);
+  // Rejecting an approved loan releases its reservation.
+  const l3 = { id: 'ZK-7', amount: 2000, status: 'Pending Approval', history: [] };
+  L.approveLoan(l3, { funding: f });
+  assert.equal(L.fundingSummary(f).reservedFunding, 2000);
+  L.rejectLoan(l3, 'Changed circumstances', { funding: f });
+  assert.equal(L.fundingSummary(f).reservedFunding, 0);
+  assert.equal(L.reserveFunding(f, 999999).ok, false);
+});
+
+test('transaction IDs: format, duplicates across accounts, submission', () => {
+  for (const bad of ['', 'abc12', 'a'.repeat(31), 'has space1', '-ABC123',
+                     'ABC123-', '------', 'OM_123456'])
+    assert.equal(L.validateTransactionId(bad).ok, false, bad);
+  assert.deepEqual(L.validateTransactionId(' om-123456 '), { ok: true, value: 'OM-123456' });
+  assert.equal(L.validateTransactionId('ABC123').ok, true);
+  const loan = { id: 'ZK-8', amount: 1000, status: 'Pending Approval', history: [] };
+  const other = { id: 'ZK-9', amount: 500, status: 'Pending Approval', history: [] };
+  const accounts = [{ id: 'A', loans: [loan], transactions: [] },
+                    { id: 'B', loans: [other], transactions: [] }];
+  const r = L.submitLoanPayment(loan,
+    { transactionId: 'om-123456', amount: 200, date: '2026-12-28T10:00:00.000Z' }, accounts);
+  assert.equal(r.ok, true);
+  assert.equal(loan.status, 'Pending Approval');
+  assert.equal(loan.paymentSubmission.transactionId, 'OM-123456');
+  assert.equal(loan.paymentSubmission.amount, 200);
+  assert.equal(loan.paymentSubmission.status, 'Pending Verification');
+  assert.equal(loan.paymentSubmission.destination, '0000000000');
+  assert.equal(loan.paymentSubmission.simulated, true);
+  assert.deepEqual(r.notifications.map(n => n.type),
+    ['transaction_received', 'application_pending']);
+  // Same ID (any case) on another account/loan is a duplicate.
+  assert.equal(L.isDuplicateTransactionId(accounts, 'OM-123456', other.id), true);
+  assert.equal(L.submitLoanPayment(other,
+    { transactionId: 'OM-123456', amount: 100 }, accounts).ok, false);
+  assert.equal(other.paymentSubmission, undefined);
+  // Owning loan may re-save its own ID; decided loans cannot submit.
+  assert.equal(L.submitLoanPayment(loan,
+    { transactionId: 'OM-123456', amount: 200 }, accounts).ok, true);
+  loan.status = 'Rejected';
+  assert.equal(L.submitLoanPayment(loan,
+    { transactionId: 'ZZ-999999', amount: 200 }, accounts).ok, false);
+});
+
+test('withdrawal max, processing state, fail refunds once', () => {
+  assert.equal(L.validateWithdrawal(50001, 100000).ok, false); // default max
+  assert.match(L.validateWithdrawal(50001, 100000).error, /Maximum withdrawal/);
+  assert.equal(L.validateWithdrawal(600, 100000, 200, 500).ok, false);
+  assert.equal(L.validateWithdrawal(500, 100000, 200, 500).ok, true);
+  assert.equal(L.withdrawalDisplayStatus('Pending Processing'), 'Pending');
+  assert.equal(L.withdrawalDisplayStatus('Processing'), 'Processing');
+  assert.equal(L.withdrawalDisplayStatus('Completed'), 'Completed');
+  assert.equal(L.withdrawalDisplayStatus('Failed'), 'Failed');
+  const w = L.createWallet();
+  L.grantJoiningReward(w, 1000, true);
+  const wd = L.requestWithdrawal(w, 400, 'wd-1', 200, 50000);
+  assert.equal(L.markWithdrawalProcessing(w, wd.transaction.id).ok, true);
+  assert.equal(wd.transaction.status, 'Processing');
+  assert.equal(w.balance, 1000); // still not deducted
+  assert.equal(L.processWithdrawal(w, wd.transaction.id).ok, true);
+  assert.equal(w.balance, 600);
+  const fail = L.failWithdrawal(w, wd.transaction.id, 'Provider error');
+  assert.equal(fail.ok, true);
+  assert.equal(fail.refunded, 400); // refunded after deduction
+  assert.equal(w.balance, 1000);
+  assert.equal(wd.transaction.status, 'Failed');
+  assert.equal(L.failWithdrawal(w, wd.transaction.id).refunded, 0); // once only
+  assert.equal(w.balance, 1000);
+  // Failing before processing refunds nothing (nothing was deducted).
+  const wd2 = L.requestWithdrawal(w, 300, 'wd-2', 200, 50000);
+  const fail2 = L.failWithdrawal(w, wd2.transaction.id, 'Cancelled');
+  assert.equal(fail2.refunded, 0);
+  assert.equal(w.balance, 1000);
+});
+
+test('notifications: every event, unread count, honest bodies', () => {
+  for (const ev of ['application_submitted', 'transaction_received',
+    'application_pending', 'loan_approved', 'awaiting_disbursement',
+    'loan_disbursed', 'withdrawal_received', 'withdrawal_completed',
+    'withdrawal_failed', 'loan_rejected', 'info_required']) {
+    const n = L.notificationFor(ev, { amount: 100, reference: 'ZK-1', reason: 'Because' });
+    assert.equal(n.type, ev);
+    assert.ok(n.title.length > 3, ev);
+    assert.equal(n.read, false);
+  }
+  assert.match(L.notificationFor('loan_approved', { amount: 100 }).body,
+    /does not credit your wallet/);
+  assert.match(L.notificationFor('transaction_received', { amount: 100 }).body,
+    /not verified as paid/);
+  assert.equal(L.unreadNotificationCount([{ read: false }, { read: true }, {}]), 2);
+  assert.equal(L.unreadNotificationCount([]), 0);
+});
+
+test('tracker: four stages across the workflow', () => {
+  const loan = { id: 'ZK-10', amount: 100, status: 'Pending Approval', history: [] };
+  assert.deepEqual(L.loanTracker(loan).map(s => s.state),
+    ['current', 'upcoming', 'upcoming', 'upcoming']);
+  loan.paymentSubmission = { transactionId: 'OM-1' };
+  assert.deepEqual(L.loanTracker(loan).map(s => s.state),
+    ['done', 'current', 'upcoming', 'upcoming']);
+  loan.status = 'Approved – Not Disbursed';
+  assert.deepEqual(L.loanTracker(loan).map(s => s.label),
+    ['Application submitted', 'Pending Approval',
+     'Approved – Awaiting Disbursement', 'Disbursed']);
+  assert.deepEqual(L.loanTracker(loan).map(s => s.state),
+    ['done', 'done', 'current', 'upcoming']);
+  loan.status = 'Disbursed';
+  assert.ok(L.loanTracker(loan).every(s => s.state === 'done'));
+  loan.status = 'Rejected';
+  assert.ok(L.loanTracker(loan).some(s => s.state === 'rejected'));
+  loan.status = 'On Hold';
+  assert.ok(L.loanTracker(loan).some(s => s.state === 'on-hold'));
+});
+
+test('wallet summary: loan received vs pending disbursement', () => {
+  const account = { wallet: 1500, loans: [
+      { id: 'ZK-11', amount: 1000, status: 'Disbursed' },
+      { id: 'ZK-12', amount: 2000, status: 'Approved – Not Disbursed' },
+      { id: 'ZK-13', amount: 3000, status: 'Pending Approval' }],
+    transactions: [
+      { id: 'ZK-T1', category: 'Withdrawals', amount: -200, status: 'Pending Processing' },
+      { id: 'ZK-T2', category: 'Withdrawals', amount: -300, status: 'Completed' }] };
+  const s = L.walletSummary(account);
+  assert.equal(s.balance, 1500);
+  assert.equal(s.totalLoanReceived, 1000); // approved loan NOT counted
+  assert.equal(s.pendingDisbursements, 2000);
+  assert.equal(s.pendingWithdrawals, 200);
+  assert.equal(s.withdrawalCount, 2);
+});
+
+test('mobile app: splash, dashboard, install prompt, password toggle, privacy', () => {
+  const app = read('assets/js/app.js'), css = read('assets/css/app.css');
+  for (const s of ['Financial Opportunities Made Accessible.', 'vSplash',
+    'beforeinstallprompt', 'deferredInstallPrompt', 'install-app',
+    'toggle-password', 'passwordField(', 'privacyNotice()',
+    'cannot block screenshots', 'native app build',
+    'Apply for a loan', 'Application status', 'Repayment',
+    'My Loans', 'nav-badge', 'unreadNotificationCount'])
+    assert.ok(app.includes(s), s);
+  for (const s of ['.splash{', '.tracker{', '.dashboard-cards{',
+    '.password-field{', '.nav-badge{'])
+    assert.ok(css.includes(s), s);
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(Array.isArray(manifest.shortcuts) && manifest.shortcuts.length >= 3);
+  // Capacitor config + docs, FLAG_SECURE native-only.
+  const cap = JSON.parse(read('capacitor.config.json'));
+  assert.equal(cap.appName, 'Zaka');
+  assert.ok(cap.appId && cap.webDir);
+  const capDoc = read('docs/CAPACITOR.md');
+  for (const s of ['FLAG_SECURE', 'native-only', 'cannot block', '0000000000'])
+    assert.ok(capDoc.includes(s), s);
+});
+
+test('payment submission screen + wallet screen copy', () => {
+  const app = read('assets/js/app.js');
+  for (const s of ['vLoanPayment', 'Submit payment details', 'DEMO_PAYMENT_NUMBER',
+    'Simulated / test demo number', 'Do not send real money to this number',
+    '6–30 letters, digits or hyphens', 'submitLoanPayment',
+    'Transaction details received', 'Total loan received (disbursed)',
+    'Pending disbursements (approved, not yet paid out)',
+    'Withdrawal history', 'withdrawalMax', 'loanTrackerHtml', 'loanHistoryHtml',
+    'Status history', 'Approved – Not Disbursed'])
+    assert.ok(app.includes(s), s);
 });

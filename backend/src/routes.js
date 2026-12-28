@@ -6,10 +6,9 @@
  *  - Deposits create PENDING_VERIFICATION payment requests and credit
  *    nothing. An admin verifying receipt of real funds credits the
  *    wallet atomically and idempotently; rejection credits nothing.
- *  - Withdrawals create PENDING_PROCESSING requests (minimum P200) and
- *    deduct nothing. An admin processing step deducts atomically with a
- *    conditional debit (never a negative balance); rejection deducts
- *    nothing.
+ *  - Withdrawals create PENDING requests (minimum P200, admin-configurable
+ *    maximum) and deduct nothing. Admin processing deducts atomically
+ *    with a conditional debit (never a negative balance).
  *  - The 20% loan fee is calculated and displayed only. Collection is
  *    disabled: pay-fee returns 403 FEE_COLLECTION_NOT_AUTHORISED and
  *    deducts nothing.
@@ -18,8 +17,20 @@
  *  - External Orange Money sending is not configured and never reports
  *    success. Internal Zaka-to-Zaka transfers move ledger balances
  *    atomically and report success only after the transaction commits.
- *  - Loan approval is a decision only; funds are credited only when an
- *    admin confirms actual disbursement with an external reference.
+ *  - Loan workflow PENDING_APPROVAL -> APPROVED_NOT_DISBURSED (approval
+ *    reserves company capital, credits NO wallet) -> DISBURSED (admin
+ *    confirmation, unique disbursement reference, single atomic credit);
+ *    REJECTED / ON_HOLD require a reason. Only SUPER_ADMIN /
+ *    FINANCE_ADMIN may change a loan status.
+ *  - Withdrawals PENDING -> PROCESSING (deducted atomically on admin
+ *    processing) -> COMPLETED (provider/admin confirmation reference
+ *    required) or FAILED (reason required, deducted amount refunded).
+ *  - Company funding is admin-entered (initial capital defaults to P0,
+ *    an unverified placeholder); approval reserves capital and
+ *    disbursement reduces available capital.
+ *  - Transaction references against the simulated demo destination
+ *    0000000000 are recorded as SIMULATED: never verified as real
+ *    payments, no fee collected, no loan approved or disbursed.
  *  - Identity/account verificationStatus defaults to UNVERIFIED and is
  *    never upgraded by these routes.
  */
@@ -69,6 +80,11 @@ async function getWithdrawalMin(prisma) {
   const v = await getConfigNumber(prisma, 'min_withdrawal_bwp', lib.ZAKA.minWithdrawalBwp);
   return Math.max(lib.ZAKA.minWithdrawalBwp, v);
 }
+async function getWithdrawalMax(prisma) {
+  // Admin-configurable maximum; unset / 0 means no maximum.
+  const v = await getConfigNumber(prisma, 'max_withdrawal_bwp', 0);
+  return v > 0 ? v : null;
+}
 async function getReceivingNumber(prisma) {
   return (await getConfigValue(prisma, 'orange_money_receiving_number'))
     || lib.ZAKA.defaultOrangeMoneyReceivingNumber;
@@ -79,8 +95,8 @@ async function getPromo(prisma) {
   return { enabled: row.enabled, funded: row.funded, amountBwp: num(row.amountBwp) };
 }
 async function publicConfig(prisma) {
-  const [feePercent, minWithdrawalBwp, receivingNumber, promo] = await Promise.all([
-    getFeePercent(prisma), getWithdrawalMin(prisma), getReceivingNumber(prisma), getPromo(prisma),
+  const [feePercent, minWithdrawalBwp, maxWithdrawalBwp, receivingNumber, promo] = await Promise.all([
+    getFeePercent(prisma), getWithdrawalMin(prisma), getWithdrawalMax(prisma), getReceivingNumber(prisma), getPromo(prisma),
   ]);
   return {
     brand: lib.ZAKA.brand, operator: lib.ZAKA.operator,
@@ -91,6 +107,9 @@ async function publicConfig(prisma) {
     feeCollectionEnabled: false,
     feeCollectionStatus: lib.PAYMENT_STATUS.NOT_COLLECTED,
     minWithdrawalBwp,
+    maxWithdrawalBwp, // null = no admin-configured maximum
+    demoTransactionDestination: { number: lib.ZAKA.demoTransactionDestination, simulated: true,
+      warning: 'Simulated demo destination — do not send real money to 0000000000. References submitted against it are recorded as SIMULATED and never verified as real payments.' },
     joiningReward: {
       amountBwp: promo.amountBwp,
       enabled: promo.enabled,
@@ -139,15 +158,88 @@ function publicUser(u) {
   };
 }
 function publicPaymentRequest(r) {
+  const withdrawalStatus = r.kind === 'WITHDRAWAL' ? lib.normalizeWithdrawalStatus(r.status) : null;
   return {
-    id: r.id, kind: r.kind, status: r.status, amountBwp: num(r.amountBwp),
+    id: r.id, kind: r.kind,
+    status: withdrawalStatus || r.status, // canonical PENDING/PROCESSING/COMPLETED/FAILED for withdrawals
+    statusAlias: withdrawalStatus === 'PENDING' ? 'PENDING_PROCESSING' : null,
+    amountBwp: num(r.amountBwp),
     reference: r.reference, destinationNumber: r.destinationNumber,
     destinationIsTest: r.destinationIsTest, externalReference: r.externalReference,
     payoutNumberMasked: r.payoutNumber ? lib.maskPhone(r.payoutNumber) : null,
     payoutHolder: r.payoutHolder, rejectionReason: r.rejectionReason,
+    processedByAdminId: r.processedByAdminId || null, deductedAt: r.deductedAt || null,
+    confirmationReference: r.confirmationReference || null, completedAt: r.completedAt || null,
+    failedAt: r.failedAt || null, failureReason: r.failureReason || null,
+    refundedAt: r.refundedAt || null, refundAmountBwp: num(r.refundAmountBwp),
     reviewedAt: r.reviewedAt, createdAt: r.createdAt,
   };
 }
+function publicLoanApplication(a) {
+  if (!a) return a;
+  const { loan, user, transactionReferences, ...rest } = a;
+  return {
+    ...rest,
+    amountBwp: num(a.amountBwp), feePercent: num(a.feePercent), feeBwp: num(a.feeBwp),
+    totalRepayableBwp: num(a.totalRepayableBwp), monthlyRepaymentBwp: num(a.monthlyRepaymentBwp),
+    reservedBwp: num(a.reservedBwp), disbursedAmountBwp: num(a.disbursedAmountBwp),
+    status: lib.normalizeLoanStatus(a.status, a.disbursementStatus) || a.status,
+    ...(user ? { user } : {}),
+    ...(loan ? { loan: { ...loan, principalBwp: num(loan.principalBwp), feeBwp: num(loan.feeBwp),
+      totalRepayableBwp: num(loan.totalRepayableBwp), outstandingBwp: num(loan.outstandingBwp) } } : {}),
+    ...(transactionReferences ? { transactionReferences: transactionReferences.map(publicTxReference) } : {}),
+  };
+}
+function publicTxReference(r) {
+  return {
+    id: r.id, userId: r.userId, loanApplicationId: r.loanApplicationId,
+    transactionId: r.transactionId, amountBwp: num(r.amountBwp),
+    destinationNumber: r.destinationNumber, isDemoDestination: r.isDemoDestination,
+    simulated: r.simulated, purpose: r.purpose, status: r.status,
+    transactionDate: r.transactionDate, submittedAt: r.submittedAt || r.createdAt,
+    reviewedByAdminId: r.reviewedByAdminId, reviewedAt: r.reviewedAt, reviewNote: r.reviewNote,
+    feeCollected: false, credited: false,
+    ...(r.user ? { user: r.user } : {}),
+  };
+}
+/** Computed company funding position from real database records. */
+async function fundingPosition(client) {
+  const [funding, entries, apps, loanAgg, repaymentAgg, pendingWd] = await Promise.all([
+    client.companyFunding.findUnique({ where: { id: 'company' } }),
+    client.fundingEntry.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
+    client.loanApplication.findMany({ select: { status: true, disbursementStatus: true, amountBwp: true } }),
+    client.loan.aggregate({ where: { status: 'ACTIVE' }, _sum: { outstandingBwp: true } }),
+    client.repayment.aggregate({ _sum: { amountBwp: true } }),
+    client.paymentRequest.aggregate({
+      where: { kind: 'WITHDRAWAL', status: { in: ['PENDING', 'PENDING_PROCESSING', 'PROCESSING'] } },
+      _sum: { amountBwp: true }, _count: true }),
+  ]);
+  const position = lib.computeFunding({
+    initialCapitalBwp: num(funding?.initialCapitalBwp) ?? 0,
+    initialCapitalVerified: funding?.initialCapitalVerified === true,
+    reservesBwp: num(funding?.reserveBwp) ?? 0,
+    fundingEntries: entries.map((e) => ({ kind: e.kind, amountBwp: num(e.amountBwp) })),
+    applications: apps.map((a) => ({ status: a.status, disbursementStatus: a.disbursementStatus, amountBwp: num(a.amountBwp) })),
+    outstandingBwp: num(loanAgg._sum.outstandingBwp) ?? 0,
+    repaymentsBwp: num(repaymentAgg._sum.amountBwp) ?? 0,
+    pendingWithdrawalsBwp: num(pendingWd._sum.amountBwp) ?? 0,
+  });
+  return { ...position, pendingWithdrawalsCount: pendingWd._count,
+    initialCapitalSetBy: funding?.initialCapitalSetBy || null,
+    initialCapitalSetAt: funding?.initialCapitalSetAt || null,
+    entries: entries.map((e) => ({ ...e, amountBwp: num(e.amountBwp) })) };
+}
+function sendCsv(res, filename, rows, columns) {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  return res.send(lib.toCsv(rows, columns));
+}
+const dateRange = (query) => {
+  const where = {};
+  if (query.from && !Number.isNaN(Date.parse(query.from))) where.gte = new Date(query.from);
+  if (query.to && !Number.isNaN(Date.parse(query.to))) where.lte = new Date(query.to);
+  return Object.keys(where).length ? where : undefined;
+};
 const recoveryDeliveryConfigured = () => false; // no email/SMS provider is implemented
 
 function createRouter() {
@@ -170,7 +262,9 @@ function createRouter() {
       return res.json({
         brand: lib.ZAKA.brand, operator: lib.ZAKA.operator, jurisdiction: lib.ZAKA.jurisdiction, contactEmail: lib.ZAKA.contactEmail, tagline: lib.ZAKA.tagline, currency: lib.ZAKA.currency,
         loanFeePercent: lib.ZAKA.defaultLoanFeePercent, feeCollectionEnabled: false,
-        minWithdrawalBwp: lib.ZAKA.minWithdrawalBwp,
+        minWithdrawalBwp: lib.ZAKA.minWithdrawalBwp, maxWithdrawalBwp: null,
+        demoTransactionDestination: { number: lib.ZAKA.demoTransactionDestination, simulated: true,
+          warning: 'Simulated demo destination — do not send real money to 0000000000.' },
         joiningReward: { amountBwp: lib.ZAKA.joiningRewardBwp, enabled: false, funded: false, available: false },
         orangeMoneyReceiving: lib.receivingDestination(null),
         payments: payments.describe(), licensingStatus: lib.ZAKA.licensingStatus,
@@ -431,14 +525,23 @@ function createRouter() {
   // ---------------- wallet: deposits pending verification ----------------
   router.get('/wallet', requireAuth, asyncH(async (req, res) => {
     const prisma = getPrisma();
-    const [wallet, grouped, pendingDeposits, pendingWithdrawals, config] = await Promise.all([
+    const [wallet, grouped, pendingDeposits, pendingWithdrawals, config,
+      totalReceived, pendingDisbursements, withdrawalHistory] = await Promise.all([
       prisma.wallet.findUnique({ where: { userId: req.user.id } }),
       prisma.transaction.groupBy({ by: ['type'],
         where: { userId: req.user.id, status: { in: ['COMPLETED', 'VERIFIED'] } },
         _sum: { amountBwp: true } }),
       prisma.paymentRequest.aggregate({ where: { userId: req.user.id, kind: 'DEPOSIT', status: 'PENDING_VERIFICATION' }, _sum: { amountBwp: true }, _count: true }),
-      prisma.paymentRequest.aggregate({ where: { userId: req.user.id, kind: 'WITHDRAWAL', status: 'PENDING_PROCESSING' }, _sum: { amountBwp: true }, _count: true }),
+      prisma.paymentRequest.aggregate({ where: { userId: req.user.id, kind: 'WITHDRAWAL',
+        status: { in: ['PENDING', 'PENDING_PROCESSING', 'PROCESSING'] } }, _sum: { amountBwp: true }, _count: true }),
       publicConfig(prisma),
+      prisma.transaction.aggregate({ where: { userId: req.user.id,
+        status: { in: ['COMPLETED', 'VERIFIED'] }, amountBwp: { gt: 0 } }, _sum: { amountBwp: true } }),
+      prisma.loanApplication.aggregate({ where: { userId: req.user.id,
+        status: { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] }, disbursementStatus: { not: 'DISBURSED' } },
+        _sum: { amountBwp: true }, _count: true }),
+      prisma.paymentRequest.findMany({ where: { userId: req.user.id, kind: 'WITHDRAWAL' },
+        orderBy: { createdAt: 'desc' }, take: 50 }),
     ]);
     const byType = Object.fromEntries(grouped.map((g) => [g.type, Math.abs(num(g._sum.amountBwp) ?? 0)]));
     return res.json({
@@ -446,8 +549,13 @@ function createRouter() {
       joiningRewardGranted: Boolean(wallet?.joiningRewardGrantedAt),
       pendingDeposits: { count: pendingDeposits._count, amountBwp: num(pendingDeposits._sum.amountBwp) ?? 0,
         note: 'Pending verification — not part of your balance until an admin verifies receipt.' },
+      totalReceivedBwp: num(totalReceived._sum.amountBwp) ?? 0,
+      pendingDisbursements: { count: pendingDisbursements._count,
+        amountBwp: num(pendingDisbursements._sum.amountBwp) ?? 0,
+        note: 'Approved but not disbursed (APPROVED_NOT_DISBURSED) — not part of your balance until an admin confirms disbursement.' },
+      withdrawalHistory: withdrawalHistory.map(publicPaymentRequest),
       pendingWithdrawals: { count: pendingWithdrawals._count, amountBwp: num(pendingWithdrawals._sum.amountBwp) ?? 0,
-        note: 'Pending processing — not yet deducted. Deduction happens only when an admin processes the withdrawal.' },
+        note: 'PENDING withdrawals are not deducted; deduction happens when an admin starts processing (PROCESSING).' },
       breakdown: {
         joiningRewardBwp: byType.JOINING_REWARD ?? 0,
         depositsBwp: byType.DEPOSIT ?? 0,
@@ -458,7 +566,7 @@ function createRouter() {
         ? { numberMasked: lib.maskPhone(req.user.orangeMoneyNumber), holder: req.user.orangeMoneyHolder }
         : null,
       depositInstructions: payments.depositInstructions(config.orangeMoneyReceiving.number),
-      minWithdrawalBwp: config.minWithdrawalBwp,
+      minWithdrawalBwp: config.minWithdrawalBwp, maxWithdrawalBwp: config.maxWithdrawalBwp,
     });
   }));
 
@@ -539,32 +647,38 @@ function createRouter() {
         balanceBwp: num(w?.balanceBwp) ?? 0,
         message: 'This withdrawal request was already recorded. No additional deduction was made.' });
     }
-    const min = await getWithdrawalMin(prisma);
+    const [min, max] = await Promise.all([getWithdrawalMin(prisma), getWithdrawalMax(prisma)]);
     const wallet0 = await prisma.wallet.findUnique({ where: { userId: req.user.id } });
     const check = lib.validateWithdrawalRequest({
-      amount: body.amount, balance: num(wallet0?.balanceBwp) ?? 0, min });
+      amount: body.amount, balance: num(wallet0?.balanceBwp) ?? 0, min, max });
     if (!check.ok) {
-      return res.status(422).json({ error: check.error, minBwp: min,
+      return res.status(422).json({ error: check.error, minBwp: min, maxBwp: max,
         message: check.error === 'BELOW_MINIMUM_WITHDRAWAL'
           ? `Minimum withdrawal is BWP ${min.toFixed(2)}.`
-          : check.error === 'INSUFFICIENT_BALANCE'
-            ? 'Insufficient wallet balance for this withdrawal.'
-            : 'Invalid withdrawal amount.' });
+          : check.error === 'ABOVE_MAXIMUM_WITHDRAWAL'
+            ? `Maximum withdrawal is BWP ${max.toFixed(2)}.`
+            : check.error === 'INSUFFICIENT_BALANCE'
+              ? 'Insufficient wallet balance for this withdrawal.'
+              : 'Invalid withdrawal amount.' });
     }
     const request = await prisma.paymentRequest.create({ data: {
-      userId: req.user.id, kind: 'WITHDRAWAL', status: 'PENDING_PROCESSING',
+      userId: req.user.id, kind: 'WITHDRAWAL', status: 'PENDING',
       amountBwp: check.amount, reference: lib.generateReference('ZAKA-WD'),
       idempotencyKey: scopedKey(req.user.id, body.idempotencyKey),
       payoutNumber: req.user.orangeMoneyNumber, payoutHolder: req.user.orangeMoneyHolder,
     } });
-    await notify(prisma, req.user.id, 'Withdrawal pending processing',
-      `BWP ${check.amount.toFixed(2)} withdrawal request ${request.reference} is PENDING_PROCESSING. `
-      + 'Nothing has been deducted yet; deduction happens only when an admin processes it.');
+    await notify(prisma, req.user.id, 'Withdrawal pending',
+      `BWP ${check.amount.toFixed(2)} withdrawal request ${request.reference} is PENDING. `
+      + 'Nothing has been deducted yet; deduction happens only when an admin starts processing it.');
+    await audit(prisma, 'USER', req.user.id, 'WITHDRAWAL_REQUESTED', 'PaymentRequest', request.id,
+      { amountBwp: check.amount, reference: request.reference });
     return res.status(201).json({
-      request: publicPaymentRequest(request), status: 'PENDING_PROCESSING', deducted: false,
-      amountBwp: check.amount, balanceBwp: num(wallet0?.balanceBwp) ?? 0, minWithdrawalBwp: min,
+      request: publicPaymentRequest(request), status: 'PENDING', statusAlias: 'PENDING_PROCESSING',
+      deducted: false,
+      amountBwp: check.amount, balanceBwp: num(wallet0?.balanceBwp) ?? 0,
+      minWithdrawalBwp: min, maxWithdrawalBwp: max,
       destinationMasked: lib.maskPhone(req.user.orangeMoneyNumber),
-      message: 'Withdrawal request recorded as PENDING_PROCESSING. Nothing has been deducted and no money has been sent yet.',
+      message: 'Withdrawal request recorded as PENDING. Nothing has been deducted and no money has been sent yet.',
     });
   }));
 
@@ -727,16 +841,20 @@ function createRouter() {
       totalRepayableBwp: calc.totalRepayable, termMonths: calc.termMonths,
       monthlyRepaymentBwp: calc.monthlyRepayment, purpose: body.purpose } });
     await notify(prisma, req.user.id, 'Loan application received',
-      `Application for BWP ${calc.principal.toFixed(2)} is pending review. The BWP ${calc.fee.toFixed(2)} fee `
+      `Application for BWP ${calc.principal.toFixed(2)} is PENDING_APPROVAL. The BWP ${calc.fee.toFixed(2)} fee `
       + 'is displayed in the total repayable amount and is not collected.');
-    return res.status(201).json({ application, calculation: calc, status: 'PENDING_REVIEW',
-      message: 'Application submitted for review. No fee has been collected and no funds have been disbursed.' });
+    await audit(prisma, 'USER', req.user.id, 'LOAN_APPLICATION_SUBMITTED', 'LoanApplication', application.id,
+      { amountBwp: calc.principal, feeBwp: calc.fee, feeCollectionStatus: 'NOT_COLLECTED' });
+    return res.status(201).json({ application: publicLoanApplication(application), calculation: calc,
+      status: 'PENDING_APPROVAL',
+      message: 'Application submitted as PENDING_APPROVAL. No fee has been collected and no funds have been disbursed.' });
   }));
 
   router.get('/loans/applications', requireAuth, asyncH(async (req, res) => {
     const applications = await getPrisma().loanApplication.findMany({
-      where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, include: { loan: true } });
-    return res.json({ applications });
+      where: { userId: req.user.id }, orderBy: { createdAt: 'desc' },
+      include: { loan: true, transactionReferences: { orderBy: { submittedAt: 'desc' } } } });
+    return res.json({ applications: applications.map(publicLoanApplication) });
   }));
   router.get('/loans', requireAuth, asyncH(async (req, res) => {
     const loans = await getPrisma().loan.findMany({
@@ -761,6 +879,85 @@ function createRouter() {
       feeCollectionStatus: 'NOT_COLLECTED', deducted: false,
       balanceBwp: num(wallet?.balanceBwp) ?? 0, message: decision.message,
     });
+  }));
+
+  // Transaction-reference submission. The ID format is validated and
+  // globally unique (duplicate IDs are refused with 409). A reference
+  // against the simulated demo destination 0000000000 is saved as
+  // SIMULATED: not a real payment, no fee collected, no loan approved
+  // or disbursed. A real-destination reference stays PENDING_REVIEW
+  // until an admin checks it.
+  const txRefSchema = z.object({
+    transactionId: z.string().trim().min(6).max(64),
+    amount: z.number().positive().max(100000000),
+    destinationNumber: z.string().trim().min(8).max(20).optional(),
+    purpose: z.string().trim().min(2).max(60).optional(),
+    loanApplicationId: z.string().min(1).max(80).optional(),
+    transactionDate: z.string().datetime().optional(),
+  });
+  async function submitTxReference(req, res, loanApplicationId) {
+    const body = parse(txRefSchema, req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    let application = null;
+    if (loanApplicationId) {
+      application = await prisma.loanApplication.findFirst({
+        where: { id: loanApplicationId, userId: req.user.id } });
+      if (!application) return res.status(404).json({ error: 'NOT_FOUND' });
+    }
+    const check = lib.transactionReferenceSubmission({
+      transactionId: body.transactionId, amount: body.amount,
+      destinationNumber: body.destinationNumber });
+    if (!check.ok) return res.status(422).json({ error: check.error, message: check.message });
+    const existing = await prisma.transactionReferenceSubmission.findUnique({
+      where: { transactionId: check.transactionId } });
+    if (existing) {
+      return res.status(409).json({ error: 'DUPLICATE_TRANSACTION_ID',
+        transactionId: check.transactionId, duplicate: true,
+        message: 'This transaction ID has already been submitted. It cannot be used again.' });
+    }
+    let submission;
+    try {
+      submission = await prisma.transactionReferenceSubmission.create({ data: {
+        userId: req.user.id, loanApplicationId: application ? application.id : null,
+        transactionId: check.transactionId, amountBwp: check.amountBwp,
+        destinationNumber: check.destinationNumber,
+        isDemoDestination: check.isDemoDestination, simulated: check.simulated,
+        purpose: body.purpose || 'LOAN_APPLICATION', status: check.status,
+        transactionDate: body.transactionDate ? new Date(body.transactionDate) : null,
+      } });
+    } catch (e) {
+      if (e && e.code === 'P2002') { // unique constraint: lost a duplicate race
+        return res.status(409).json({ error: 'DUPLICATE_TRANSACTION_ID',
+          transactionId: check.transactionId, duplicate: true,
+          message: 'This transaction ID has already been submitted. It cannot be used again.' });
+      }
+      throw e;
+    }
+    await notify(prisma, req.user.id,
+      check.simulated ? 'Simulated transaction reference recorded' : 'Transaction reference received',
+      check.simulated
+        ? `Transaction ID ${check.transactionId} was recorded against the simulated demo destination 0000000000. `
+          + 'This is not a real payment, no fee was collected, and your loan status has not changed.'
+        : `Transaction ID ${check.transactionId} is PENDING_REVIEW. Nothing is verified or credited until an admin checks it.`);
+    await audit(prisma, 'USER', req.user.id, 'TRANSACTION_REFERENCE_SUBMITTED',
+      'TransactionReferenceSubmission', submission.id,
+      { transactionId: check.transactionId, amountBwp: check.amountBwp,
+        destinationNumber: check.destinationNumber, simulated: check.simulated, status: check.status });
+    return res.status(201).json({ submission: publicTxReference(submission),
+      status: check.status, simulated: check.simulated,
+      isDemoDestination: check.isDemoDestination, feeCollected: false, credited: false,
+      loanStatus: application
+        ? lib.normalizeLoanStatus(application.status, application.disbursementStatus) : null,
+      message: check.message });
+  }
+  router.post('/transaction-references', requireAuth,
+    asyncH((req, res) => submitTxReference(req, res, req.body && req.body.loanApplicationId)));
+  router.post('/loans/applications/:id/transaction-reference', requireAuth,
+    asyncH((req, res) => submitTxReference(req, res, req.params.id)));
+  router.get('/transaction-references', requireAuth, asyncH(async (req, res) => {
+    const submissions = await getPrisma().transactionReferenceSubmission.findMany({
+      where: { userId: req.user.id }, orderBy: { submittedAt: 'desc' }, take: 100 });
+    return res.json({ submissions: submissions.map(publicTxReference) });
   }));
 
   router.get('/loans/:id', requireAuth, asyncH(async (req, res) => {
@@ -805,8 +1002,12 @@ function createRouter() {
         amountBwp: -amount, balanceAfterBwp: w.balanceBwp, reference,
         idempotencyKey: scopedKey(req.user.id, body.idempotencyKey),
         narration: 'Loan repayment from Zaka wallet' } });
+      await tx.notification.create({ data: { userId: req.user.id, title: 'Loan repayment recorded',
+        body: `BWP ${amount.toFixed(2)} repayment recorded. Outstanding BWP ${num(l.outstandingBwp).toFixed(2)}.` } });
       return { loan: l, balanceBwp: num(w.balanceBwp) };
     });
+    await audit(prisma, 'USER', req.user.id, 'LOAN_REPAYMENT', 'Loan', loan.id,
+      { amountBwp: amount, reference });
     return res.json({ status: 'COMPLETED', reference, ...updated, message: 'Repayment recorded.' });
   }));
 
@@ -999,10 +1200,12 @@ function createRouter() {
   router.get('/admin/stats', requireAdmin(), asyncH(async (req, res) => {
     const prisma = getPrisma();
     const [users, suspended, pendingApps, approvedApps, rejectedApps, activeLoans, paidLoans,
-      transactions, openSupport, walletAgg, loanAgg, pendingDeposits, pendingWithdrawals, config] = await Promise.all([
+      transactions, openSupport, walletAgg, loanAgg, pendingDeposits, pendingWithdrawals, config,
+      disbursedApps, onHoldApps, pendingTxRefs, funding] = await Promise.all([
       prisma.user.count(), prisma.user.count({ where: { status: 'SUSPENDED' } }),
-      prisma.loanApplication.count({ where: { status: 'PENDING_REVIEW' } }),
-      prisma.loanApplication.count({ where: { status: 'APPROVED' } }),
+      prisma.loanApplication.count({ where: { status: { in: ['PENDING_APPROVAL', 'PENDING_REVIEW'] } } }),
+      prisma.loanApplication.count({ where: { status: { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] },
+        disbursementStatus: { not: 'DISBURSED' } } }),
       prisma.loanApplication.count({ where: { status: 'REJECTED' } }),
       prisma.loan.count({ where: { status: 'ACTIVE' } }),
       prisma.loan.count({ where: { status: 'PAID' } }),
@@ -1011,12 +1214,21 @@ function createRouter() {
       prisma.wallet.aggregate({ _sum: { balanceBwp: true } }),
       prisma.loan.aggregate({ where: { status: 'ACTIVE' }, _sum: { outstandingBwp: true } }),
       prisma.paymentRequest.aggregate({ where: { kind: 'DEPOSIT', status: 'PENDING_VERIFICATION' }, _sum: { amountBwp: true }, _count: true }),
-      prisma.paymentRequest.aggregate({ where: { kind: 'WITHDRAWAL', status: 'PENDING_PROCESSING' }, _sum: { amountBwp: true }, _count: true }),
+      prisma.paymentRequest.aggregate({ where: { kind: 'WITHDRAWAL',
+        status: { in: ['PENDING', 'PENDING_PROCESSING', 'PROCESSING'] } }, _sum: { amountBwp: true }, _count: true }),
       publicConfig(prisma),
+      prisma.loanApplication.count({ where: { status: 'DISBURSED' } }),
+      prisma.loanApplication.count({ where: { status: 'ON_HOLD' } }),
+      prisma.transactionReferenceSubmission.count({ where: { status: 'PENDING_REVIEW' } }),
+      fundingPosition(prisma),
     ]);
     return res.json({
       brand: lib.ZAKA.brand, users, suspendedUsers: suspended,
-      loanApplications: { pending: pendingApps, approved: approvedApps, rejected: rejectedApps },
+      loanApplications: { pending: pendingApps, pendingApproval: pendingApps,
+        approved: approvedApps, approvedNotDisbursed: approvedApps,
+        disbursed: disbursedApps, onHold: onHoldApps, rejected: rejectedApps },
+      pendingTransactionReferences: pendingTxRefs,
+      funding: { ...funding, entries: undefined },
       loans: { active: activeLoans, paid: paidLoans, outstandingBwp: num(loanAgg._sum.outstandingBwp) ?? 0 },
       transactions, openSupportConversations: openSupport,
       totalWalletBalanceBwp: num(walletAgg._sum.balanceBwp) ?? 0,
@@ -1038,6 +1250,38 @@ function createRouter() {
     return res.json({ users: users.map((u) => ({ ...publicUser(u),
       verificationStatus: u.verificationStatus || u.profile?.verificationStatus || 'UNVERIFIED',
       balanceBwp: num(u.wallet?.balanceBwp) ?? 0 })) });
+  }));
+
+  // Admin wallet review: balance, total received, pending
+  // disbursements and withdrawal history per user, searchable.
+  router.get('/admin/wallets', requireAdmin(), asyncH(async (req, res) => {
+    const prisma = getPrisma();
+    const q = String(req.query.q || '').trim();
+    const users = await prisma.user.findMany({
+      where: q ? { OR: [{ fullName: { contains: q, mode: 'insensitive' } }, { phone: { contains: q } },
+        { email: { contains: q, mode: 'insensitive' } }, { id: q }] } : {},
+      orderBy: { createdAt: 'desc' }, take: 200,
+      include: { wallet: { select: { balanceBwp: true, currency: true } } } });
+    const ids = users.map((u) => u.id);
+    const [received, pendingDisb, withdrawals] = await Promise.all([
+      prisma.transaction.groupBy({ by: ['userId'],
+        where: { userId: { in: ids }, status: { in: ['COMPLETED', 'VERIFIED'] }, amountBwp: { gt: 0 } },
+        _sum: { amountBwp: true } }),
+      prisma.loanApplication.groupBy({ by: ['userId'],
+        where: { userId: { in: ids }, status: { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] },
+          disbursementStatus: { not: 'DISBURSED' } }, _sum: { amountBwp: true }, _count: true }),
+      prisma.paymentRequest.findMany({ where: { userId: { in: ids }, kind: 'WITHDRAWAL' },
+        orderBy: { createdAt: 'desc' }, take: 500 }),
+    ]);
+    const receivedBy = Object.fromEntries(received.map((r) => [r.userId, num(r._sum.amountBwp) ?? 0]));
+    const pendingBy = Object.fromEntries(pendingDisb.map((r) => [r.userId,
+      { count: r._count, amountBwp: num(r._sum.amountBwp) ?? 0 }]));
+    return res.json({ wallets: users.map((u) => ({
+      user: publicUser(u), balanceBwp: num(u.wallet?.balanceBwp) ?? 0, currency: 'BWP',
+      totalReceivedBwp: receivedBy[u.id] ?? 0,
+      pendingDisbursements: pendingBy[u.id] || { count: 0, amountBwp: 0 },
+      withdrawalHistory: withdrawals.filter((w) => w.userId === u.id).map(publicPaymentRequest),
+    })) });
   }));
 
   router.post('/admin/users/:id/suspend', requireAdmin('SUPER_ADMIN', 'MODERATOR'), asyncH(async (req, res) => {
@@ -1063,8 +1307,14 @@ function createRouter() {
   // ---- admin deposit verification: the ONLY deposit credit path ----
   router.get('/admin/deposits', requireAdmin(), asyncH(async (req, res) => {
     const status = req.query.status ? String(req.query.status) : undefined;
+    const q = String(req.query.q || '').trim();
+    const createdAt = dateRange(req.query);
     const requests = await getPrisma().paymentRequest.findMany({
-      where: { kind: 'DEPOSIT', ...(status ? { status } : {}) },
+      where: { kind: 'DEPOSIT', ...(status ? { status } : {}), ...(createdAt ? { createdAt } : {}),
+        ...(q ? { OR: [{ reference: { contains: q, mode: 'insensitive' } },
+          { externalReference: { contains: q, mode: 'insensitive' } },
+          { user: { fullName: { contains: q, mode: 'insensitive' } } },
+          { user: { phone: { contains: q } } }, { user: { email: { contains: q, mode: 'insensitive' } } }] } : {}) },
       orderBy: { createdAt: 'desc' }, take: 300,
       include: { user: { select: { id: true, fullName: true, phone: true, email: true } } } });
     return res.json({ deposits: requests.map((r) => ({ ...publicPaymentRequest(r), user: r.user,
@@ -1147,80 +1397,246 @@ function createRouter() {
       message: 'Deposit rejected. Nothing was credited.' });
   }));
 
-  // ---- admin withdrawal processing: the ONLY withdrawal deduction ----
+  // ---- admin withdrawal lifecycle ----
+  // PENDING (nothing deducted) -> PROCESSING (admin starts processing:
+  // atomic conditional deduction, exactly once) -> COMPLETED (only
+  // with a provider/admin confirmation reference) or FAILED (reason
+  // required; the deducted amount is refunded exactly once).
+  // PENDING -> REJECTED deducts and refunds nothing. The legacy
+  // one-step /process {confirmPaid:true, externalReference} still
+  // deducts and completes in a single transaction.
   router.get('/admin/withdrawals', requireAdmin(), asyncH(async (req, res) => {
-    const status = req.query.status ? String(req.query.status) : undefined;
+    const q = String(req.query.q || '').trim();
+    const rawStatus = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+    const status = rawStatus === 'PENDING'
+      ? { in: ['PENDING', 'PENDING_PROCESSING'] } : rawStatus;
+    const createdAt = dateRange(req.query);
     const requests = await getPrisma().paymentRequest.findMany({
-      where: { kind: 'WITHDRAWAL', ...(status ? { status } : {}) },
+      where: { kind: 'WITHDRAWAL', ...(status ? { status } : {}), ...(createdAt ? { createdAt } : {}),
+        ...(q ? { OR: [{ reference: { contains: q, mode: 'insensitive' } },
+          { confirmationReference: { contains: q, mode: 'insensitive' } },
+          { user: { fullName: { contains: q, mode: 'insensitive' } } },
+          { user: { phone: { contains: q } } }, { user: { email: { contains: q, mode: 'insensitive' } } }] } : {}) },
       orderBy: { createdAt: 'desc' }, take: 300,
       include: { user: { select: { id: true, fullName: true, phone: true, email: true } } } });
     return res.json({ withdrawals: requests.map((r) => ({ ...publicPaymentRequest(r), user: r.user,
       payoutNumber: r.payoutNumber })) });
   }));
 
-  router.post('/admin/withdrawals/:id/process', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
-    const body = parse(z.object({
-      confirmPaid: z.literal(true),
-      externalReference: z.string().trim().min(3).max(80),
-      note: z.string().max(300).optional(),
-    }), req.body, res); if (!body) return;
+  async function findWithdrawal(req, res) {
+    const request = await getPrisma().paymentRequest.findFirst({
+      where: { id: req.params.id, kind: 'WITHDRAWAL' } });
+    if (!request) { res.status(404).json({ error: 'NOT_FOUND' }); return null; }
+    return request;
+  }
+  const financeAdmin = requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN');
+
+  // Start processing: the deduction point. Idempotent — a repeat call
+  // on a PROCESSING withdrawal deducts nothing further.
+  async function startWithdrawalProcessing(req, res) {
     const prisma = getPrisma();
-    const request = await prisma.paymentRequest.findFirst({ where: { id: req.params.id, kind: 'WITHDRAWAL' } });
-    if (!request) return res.status(404).json({ error: 'NOT_FOUND' });
-    if (request.status === 'COMPLETED') {
+    const request = await findWithdrawal(req, res); if (!request) return undefined;
+    const current = lib.normalizeWithdrawalStatus(request.status);
+    if (current === 'PROCESSING') {
       const w = await prisma.wallet.findUnique({ where: { userId: request.userId } });
-      return res.json({ duplicate: true, status: 'COMPLETED', request: publicPaymentRequest(request),
-        balanceBwp: num(w?.balanceBwp) ?? 0,
-        message: 'Withdrawal already processed and deducted once. No additional deduction was made.' });
+      return res.json({ duplicate: true, status: 'PROCESSING', deducted: true,
+        request: publicPaymentRequest(request), balanceBwp: num(w?.balanceBwp) ?? 0,
+        message: 'Withdrawal already processing and deducted once. No additional deduction was made.' });
     }
-    if (request.status !== 'PENDING_PROCESSING') {
-      return res.status(422).json({ error: 'NOT_PENDING_PROCESSING', status: request.status,
-        message: 'Only a PENDING_PROCESSING withdrawal can be processed. Nothing was deducted.' });
-    }
+    const gate = lib.validateWithdrawalTransition({
+      from: request.status, to: 'PROCESSING', actorRole: req.admin.role });
+    if (!gate.ok) return res.status(gate.httpStatus).json({ error: gate.error, status: current, message: gate.message });
     const amount = num(request.amountBwp);
-    // Conditional debit + status claim in one transaction: if the
-    // balance no longer covers the amount, everything rolls back and
-    // the request stays PENDING_PROCESSING with no deduction.
     const result = await prisma.$transaction(async (tx) => {
-      const wallet = await debitWallet(tx, request.userId, amount);
       const claimed = await tx.paymentRequest.updateMany({
-        where: { id: request.id, status: 'PENDING_PROCESSING' },
-        data: { status: 'COMPLETED', reviewedByAdminId: req.admin.id, reviewedAt: new Date(),
-          externalReference: body.externalReference, note: body.note || request.note } });
+        where: { id: request.id, status: { in: ['PENDING', 'PENDING_PROCESSING'] } },
+        data: { status: 'PROCESSING', processedByAdminId: req.admin.id,
+          reviewedByAdminId: req.admin.id, reviewedAt: new Date(), deductedAt: new Date() } });
       if (!claimed.count) throw httpError(409, 'ALREADY_REVIEWED');
+      const wallet = await debitWallet(tx, request.userId, amount); // rolls back if insufficient
       const entry = await tx.transaction.create({ data: {
-        userId: request.userId, type: 'WITHDRAWAL', status: 'COMPLETED', amountBwp: -amount,
+        userId: request.userId, type: 'WITHDRAWAL', status: 'PROCESSING', amountBwp: -amount,
         balanceAfterBwp: wallet.balanceBwp, reference: request.reference,
         idempotencyKey: `withdrawal-process:${request.id}`,
         counterpartyPhone: request.payoutNumber, counterpartyName: request.payoutHolder,
-        narration: 'Withdrawal processed by admin — paid to registered Orange Money number' } });
+        narration: 'Withdrawal processing by admin — deducted, awaiting payout confirmation' } });
       await tx.paymentRequest.update({ where: { id: request.id }, data: { transactionId: entry.id } });
-      await tx.notification.create({ data: { userId: request.userId, title: 'Withdrawal processed',
-        body: `BWP ${amount.toFixed(2)} withdrawal ${request.reference} has been processed to your registered Orange Money number.` } });
+      await tx.notification.create({ data: { userId: request.userId, title: 'Withdrawal processing',
+        body: `BWP ${amount.toFixed(2)} withdrawal ${request.reference} is PROCESSING and has been deducted from your wallet. `
+          + 'It completes only when the payout is confirmed.' } });
       const updated = await tx.paymentRequest.findUnique({ where: { id: request.id } });
       return { request: updated, balanceBwp: num(wallet.balanceBwp) };
     });
-    await audit(prisma, 'ADMIN', req.admin.id, 'WITHDRAWAL_PROCESSED', 'PaymentRequest', request.id,
-      { amountBwp: amount, reference: request.reference, externalReference: body.externalReference });
+    await audit(prisma, 'ADMIN', req.admin.id, 'WITHDRAWAL_PROCESSING_STARTED', 'PaymentRequest', request.id,
+      { amountBwp: amount, reference: request.reference, deducted: true });
+    return res.json({ status: 'PROCESSING', deducted: true,
+      request: publicPaymentRequest(result.request), balanceBwp: result.balanceBwp,
+      message: 'Withdrawal processing started and deducted. Mark it COMPLETED only with a confirmation reference, or FAILED to refund.' });
+  }
+  router.post('/admin/withdrawals/:id/start-processing', financeAdmin, asyncH(startWithdrawalProcessing));
+
+  // Complete: requires a provider/admin confirmation reference. From
+  // PROCESSING no further deduction; from PENDING (legacy one-step)
+  // the deduction and completion happen in the same transaction.
+  async function completeWithdrawal(req, res, body) {
+    const prisma = getPrisma();
+    const request = await findWithdrawal(req, res); if (!request) return undefined;
+    const current = lib.normalizeWithdrawalStatus(request.status);
+    const confirmationReference = body.confirmationReference || body.externalReference;
+    if (current === 'COMPLETED') {
+      const w = await prisma.wallet.findUnique({ where: { userId: request.userId } });
+      return res.json({ duplicate: true, status: 'COMPLETED', deducted: true,
+        request: publicPaymentRequest(request), balanceBwp: num(w?.balanceBwp) ?? 0,
+        message: 'Withdrawal already completed and deducted once. No additional deduction was made.' });
+    }
+    const gate = lib.validateWithdrawalTransition({ from: request.status, to: 'COMPLETED',
+      actorRole: req.admin.role, confirmationReference });
+    if (!gate.ok) return res.status(gate.httpStatus).json({ error: gate.error, status: current, message: gate.message });
+    const amount = num(request.amountBwp);
+    const result = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.paymentRequest.updateMany({
+        where: { id: request.id, status: { in: ['PENDING', 'PENDING_PROCESSING', 'PROCESSING'] } },
+        data: { status: 'COMPLETED', confirmationReference,
+          externalReference: confirmationReference, completedAt: new Date(),
+          processedByAdminId: req.admin.id, reviewedByAdminId: req.admin.id, reviewedAt: new Date(),
+          ...(current === 'PENDING' ? { deductedAt: new Date() } : {}),
+          note: body.note || request.note } });
+      if (!claimed.count) throw httpError(409, 'ALREADY_REVIEWED');
+      let wallet;
+      if (current === 'PENDING') {
+        wallet = await debitWallet(tx, request.userId, amount);
+        const entry = await tx.transaction.create({ data: {
+          userId: request.userId, type: 'WITHDRAWAL', status: 'COMPLETED', amountBwp: -amount,
+          balanceAfterBwp: wallet.balanceBwp, reference: request.reference,
+          idempotencyKey: `withdrawal-process:${request.id}`,
+          counterpartyPhone: request.payoutNumber, counterpartyName: request.payoutHolder,
+          narration: `Withdrawal completed by admin (confirmation ${confirmationReference})` } });
+        await tx.paymentRequest.update({ where: { id: request.id }, data: { transactionId: entry.id } });
+      } else {
+        wallet = await tx.wallet.findUnique({ where: { userId: request.userId } });
+        if (request.transactionId) {
+          await tx.transaction.update({ where: { id: request.transactionId },
+            data: { status: 'COMPLETED',
+              narration: `Withdrawal completed by admin (confirmation ${confirmationReference})` } });
+        }
+      }
+      await tx.notification.create({ data: { userId: request.userId, title: 'Withdrawal completed',
+        body: `BWP ${amount.toFixed(2)} withdrawal ${request.reference} is COMPLETED. `
+          + `Confirmation reference ${confirmationReference}.` } });
+      const updated = await tx.paymentRequest.findUnique({ where: { id: request.id } });
+      return { request: updated, balanceBwp: num(wallet?.balanceBwp) ?? 0 };
+    });
+    await audit(prisma, 'ADMIN', req.admin.id, 'WITHDRAWAL_COMPLETED', 'PaymentRequest', request.id,
+      { amountBwp: amount, reference: request.reference, confirmationReference });
     return res.json({ status: 'COMPLETED', deducted: true,
       request: publicPaymentRequest(result.request), balanceBwp: result.balanceBwp,
-      message: 'Withdrawal processed and deducted.' });
+      message: 'Withdrawal completed with confirmation reference.' });
+  }
+  router.post('/admin/withdrawals/:id/complete', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      confirmPaid: z.literal(true).optional(),
+      confirmationReference: z.string().trim().min(3).max(80).optional(),
+      externalReference: z.string().trim().min(3).max(80).optional(),
+      note: z.string().max(300).optional(),
+    }), req.body, res); if (!body) return undefined;
+    return completeWithdrawal(req, res, body);
   }));
 
-  router.post('/admin/withdrawals/:id/reject', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
-    const body = parse(z.object({ reason: z.string().trim().min(3).max(300) }), req.body, res); if (!body) return;
+  // Legacy /process: with confirmPaid + reference it completes (and
+  // deducts if still PENDING); without them it starts processing.
+  router.post('/admin/withdrawals/:id/process', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      confirmPaid: z.literal(true).optional(),
+      confirmationReference: z.string().trim().min(3).max(80).optional(),
+      externalReference: z.string().trim().min(3).max(80).optional(),
+      note: z.string().max(300).optional(),
+    }), req.body ?? {}, res); if (!body) return undefined;
+    if (body.confirmPaid && (body.confirmationReference || body.externalReference)) {
+      return completeWithdrawal(req, res, body);
+    }
+    return startWithdrawalProcessing(req, res);
+  }));
+
+  // Fail: reason required. A deducted (PROCESSING) withdrawal is
+  // refunded to the wallet exactly once; a PENDING one refunds P0.
+  router.post('/admin/withdrawals/:id/fail', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({ reason: z.string().trim().min(3).max(300) }), req.body, res);
+    if (!body) return undefined;
     const prisma = getPrisma();
-    const request = await prisma.paymentRequest.findFirst({ where: { id: req.params.id, kind: 'WITHDRAWAL' } });
-    if (!request) return res.status(404).json({ error: 'NOT_FOUND' });
-    if (request.status === 'REJECTED') {
+    const request = await findWithdrawal(req, res); if (!request) return undefined;
+    const current = lib.normalizeWithdrawalStatus(request.status);
+    if (current === 'FAILED') {
+      const w = await prisma.wallet.findUnique({ where: { userId: request.userId } });
+      return res.json({ duplicate: true, status: 'FAILED', refunded: Boolean(request.refundedAt),
+        refundAmountBwp: num(request.refundAmountBwp) ?? 0,
+        request: publicPaymentRequest(request), balanceBwp: num(w?.balanceBwp) ?? 0,
+        message: 'Withdrawal already failed. No additional refund was made.' });
+    }
+    const deducted = current === 'PROCESSING';
+    const gate = lib.validateWithdrawalTransition({ from: request.status, to: 'FAILED',
+      actorRole: req.admin.role, reason: body.reason, deducted });
+    if (!gate.ok) return res.status(gate.httpStatus).json({ error: gate.error, status: current, message: gate.message });
+    const amount = num(request.amountBwp);
+    const refund = lib.failedWithdrawalRefund({ amount, deducted, alreadyRefunded: Boolean(request.refundedAt) });
+    const result = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.paymentRequest.updateMany({
+        where: { id: request.id, status: { in: ['PENDING', 'PENDING_PROCESSING', 'PROCESSING'] } },
+        data: { status: 'FAILED', failureReason: body.reason, failedAt: new Date(),
+          processedByAdminId: req.admin.id, reviewedByAdminId: req.admin.id, reviewedAt: new Date(),
+          refundAmountBwp: refund.refundBwp,
+          ...(refund.refundBwp > 0 ? { refundedAt: new Date() } : {}) } });
+      if (!claimed.count) throw httpError(409, 'ALREADY_REVIEWED');
+      let wallet = await tx.wallet.findUnique({ where: { userId: request.userId } });
+      if (refund.refundBwp > 0) {
+        wallet = await creditWallet(tx, request.userId, refund.refundBwp);
+        await tx.transaction.create({ data: {
+          userId: request.userId, type: 'WITHDRAWAL_REFUND', status: 'COMPLETED',
+          amountBwp: refund.refundBwp, balanceAfterBwp: wallet.balanceBwp,
+          reference: `${request.reference}-REFUND`,
+          idempotencyKey: `withdrawal-refund:${request.id}`,
+          narration: `Failed withdrawal refunded: ${body.reason}` } });
+        if (request.transactionId) {
+          await tx.transaction.update({ where: { id: request.transactionId },
+            data: { status: 'FAILED' } });
+        }
+      }
+      await tx.notification.create({ data: { userId: request.userId, title: 'Withdrawal failed',
+        body: `BWP ${amount.toFixed(2)} withdrawal ${request.reference} FAILED: ${body.reason}. `
+          + (refund.refundBwp > 0
+            ? `BWP ${refund.refundBwp.toFixed(2)} has been refunded to your wallet.`
+            : 'Nothing had been deducted, so no refund was due.') } });
+      const updated = await tx.paymentRequest.findUnique({ where: { id: request.id } });
+      return { request: updated, balanceBwp: num(wallet?.balanceBwp) ?? 0 };
+    });
+    await audit(prisma, 'ADMIN', req.admin.id, 'WITHDRAWAL_FAILED', 'PaymentRequest', request.id,
+      { amountBwp: amount, reason: body.reason, refundAmountBwp: refund.refundBwp });
+    return res.json({ status: 'FAILED', refunded: refund.refundBwp > 0,
+      refundAmountBwp: refund.refundBwp,
+      request: publicPaymentRequest(result.request), balanceBwp: result.balanceBwp,
+      message: refund.refundBwp > 0
+        ? 'Withdrawal failed and the deducted amount was refunded.'
+        : 'Withdrawal failed. Nothing had been deducted, so no refund was due.' });
+  }));
+
+  router.post('/admin/withdrawals/:id/reject', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({ reason: z.string().trim().min(3).max(300) }), req.body, res);
+    if (!body) return undefined;
+    const prisma = getPrisma();
+    const request = await findWithdrawal(req, res); if (!request) return undefined;
+    const current = lib.normalizeWithdrawalStatus(request.status);
+    if (current === 'REJECTED') {
       return res.json({ duplicate: true, status: 'REJECTED', request: publicPaymentRequest(request),
         deducted: false, message: 'Withdrawal already rejected. Nothing was deducted.' });
     }
-    if (request.status !== 'PENDING_PROCESSING') {
-      return res.status(422).json({ error: 'NOT_PENDING_PROCESSING', status: request.status });
+    if (current === 'PROCESSING') {
+      return res.status(422).json({ error: 'USE_FAIL_TO_REFUND', status: current,
+        message: 'This withdrawal was already deducted. Mark it FAILED with a reason to refund the user.' });
     }
+    const gate = lib.validateWithdrawalTransition({ from: request.status, to: 'REJECTED',
+      actorRole: req.admin.role, reason: body.reason });
+    if (!gate.ok) return res.status(gate.httpStatus).json({ error: gate.error, status: current, message: gate.message });
     const claimed = await prisma.paymentRequest.updateMany({
-      where: { id: request.id, status: 'PENDING_PROCESSING' },
+      where: { id: request.id, status: { in: ['PENDING', 'PENDING_PROCESSING'] } },
       data: { status: 'REJECTED', reviewedByAdminId: req.admin.id, reviewedAt: new Date(),
         rejectionReason: body.reason } });
     if (!claimed.count) return res.status(409).json({ error: 'ALREADY_REVIEWED' });
@@ -1234,89 +1650,403 @@ function createRouter() {
       message: 'Withdrawal rejected. Nothing was deducted.' });
   }));
 
-  // ---- admin loan review: approval is a decision, not a disbursement ----
+  // ---- admin loan workflow ----
+  // PENDING_APPROVAL -> APPROVED_NOT_DISBURSED (approval reserves
+  // company capital, credits NO wallet) -> DISBURSED (admin
+  // confirmation, unique disbursement reference, single atomic wallet
+  // credit, admin/date/amount recorded). REJECTED and ON_HOLD require
+  // a reason; ON_HOLD can resume to PENDING_APPROVAL. Only SUPER_ADMIN
+  // / FINANCE_ADMIN may change a status (RBAC + lib transition gate).
   router.get('/admin/loan-applications', requireAdmin(), asyncH(async (req, res) => {
-    const status = req.query.status ? String(req.query.status) : undefined;
+    const q = String(req.query.q || '').trim();
+    const rawStatus = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+    const canonical = rawStatus ? lib.normalizeLoanStatus(rawStatus) : undefined;
+    const status = canonical === 'PENDING_APPROVAL' ? { in: ['PENDING_APPROVAL', 'PENDING_REVIEW'] }
+      : canonical === 'APPROVED_NOT_DISBURSED' ? { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] }
+        : canonical || rawStatus;
+    const createdAt = dateRange(req.query);
     const applications = await getPrisma().loanApplication.findMany({
-      where: status ? { status } : {}, orderBy: { createdAt: 'desc' }, take: 200,
-      include: { user: { select: { id: true, fullName: true, phone: true, status: true } }, loan: true } });
-    return res.json({ applications });
+      where: { ...(status ? { status } : {}), ...(createdAt ? { createdAt } : {}),
+        ...(q ? { OR: [{ id: q }, { purpose: { contains: q, mode: 'insensitive' } },
+          { disbursementReference: { contains: q, mode: 'insensitive' } },
+          { user: { fullName: { contains: q, mode: 'insensitive' } } },
+          { user: { phone: { contains: q } } },
+          { user: { email: { contains: q, mode: 'insensitive' } } }] } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 300,
+      include: { user: { select: { id: true, fullName: true, phone: true, email: true, status: true } },
+        loan: true, transactionReferences: { orderBy: { submittedAt: 'desc' } } } });
+    return res.json({ applications: applications.map(publicLoanApplication) });
   }));
 
-  router.post('/admin/loan-applications/:id/review', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
-    const body = parse(z.object({ decision: z.enum(['APPROVED', 'REJECTED']),
-      note: z.string().max(500).optional() }), req.body, res); if (!body) return;
+  const LOAN_DB_STATUSES = {
+    PENDING_APPROVAL: ['PENDING_APPROVAL', 'PENDING_REVIEW'],
+    APPROVED_NOT_DISBURSED: ['APPROVED_NOT_DISBURSED', 'APPROVED'],
+    ON_HOLD: ['ON_HOLD'], REJECTED: ['REJECTED', 'CANCELLED'], DISBURSED: ['DISBURSED'],
+  };
+  async function transitionLoan(req, res, target, { reason, note } = {}) {
     const prisma = getPrisma();
     const app = await prisma.loanApplication.findUnique({ where: { id: req.params.id } });
     if (!app) return res.status(404).json({ error: 'NOT_FOUND' });
-    if (app.status !== 'PENDING_REVIEW') return res.status(422).json({ error: 'ALREADY_REVIEWED', status: app.status });
-    if (body.decision === 'REJECTED') {
-      const updated = await prisma.loanApplication.update({ where: { id: app.id },
-        data: { status: 'REJECTED', disbursementStatus: 'NOT_DISBURSED',
-          reviewNote: body.note || null, reviewedByAdminId: req.admin.id, reviewedAt: new Date() } });
-      await notify(prisma, app.userId, 'Loan application update',
-        'Your loan application was not approved. No fee was collected.');
-      await audit(prisma, 'ADMIN', req.admin.id, 'LOAN_APPLICATION_REJECTED', 'LoanApplication', app.id, { note: body.note || null });
-      return res.json({ application: updated, disbursed: false, feeCollected: false });
+    const gate = lib.validateLoanTransition({ from: app.status, to: target,
+      actorRole: req.admin.role, reason: reason || note });
+    if (!gate.ok) {
+      return res.status(gate.httpStatus).json({ error: gate.error, status: gate.from,
+        message: gate.message, allowed: gate.allowed });
     }
-    const updated = await prisma.loanApplication.update({ where: { id: app.id },
-      data: { status: 'APPROVED', disbursementStatus: 'PENDING_DISBURSEMENT',
-        feeCollectionStatus: 'NOT_COLLECTED',
-        reviewNote: body.note || null, reviewedByAdminId: req.admin.id, reviewedAt: new Date() } });
-    await notify(prisma, app.userId, 'Loan application approved — disbursement pending',
-      `Your BWP ${num(app.amountBwp).toFixed(2)} loan application was approved. Funds have not been disbursed yet; `
-      + `total repayable is BWP ${num(app.totalRepayableBwp).toFixed(2)} including the displayed fee, which is not collected upfront.`);
-    await audit(prisma, 'ADMIN', req.admin.id, 'LOAN_APPLICATION_APPROVED', 'LoanApplication', app.id,
-      { amountBwp: num(app.amountBwp), feeBwp: num(app.feeBwp), feeCollectionStatus: 'NOT_COLLECTED' });
-    return res.json({ application: updated, disbursed: false, credited: false, feeCollected: false,
-      message: 'Application approved. No funds have been credited; disbursement requires admin confirmation with an external payment reference.' });
+    const amount = num(app.amountBwp);
+    const now = new Date();
+    const data = { status: target, reviewedByAdminId: req.admin.id, reviewedAt: now,
+      reviewNote: note || reason || app.reviewNote,
+      feeCollectionStatus: 'NOT_COLLECTED' };
+    if (target === 'APPROVED_NOT_DISBURSED') {
+      Object.assign(data, { disbursementStatus: 'PENDING_DISBURSEMENT',
+        approvedByAdminId: req.admin.id, approvedAt: now, reservedBwp: amount, statusReason: null });
+    } else if (target === 'REJECTED') {
+      Object.assign(data, { disbursementStatus: 'NOT_DISBURSED', statusReason: reason, reservedBwp: null });
+    } else if (target === 'ON_HOLD') {
+      Object.assign(data, { statusReason: reason, reservedBwp: null,
+        disbursementStatus: gate.from === 'APPROVED_NOT_DISBURSED' ? 'NOT_DISBURSED' : app.disbursementStatus });
+    } else if (target === 'PENDING_APPROVAL') {
+      Object.assign(data, { statusReason: null, disbursementStatus: 'NOT_DISBURSED', reservedBwp: null });
+    }
+    let updated;
+    try {
+      updated = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.loanApplication.updateMany({
+          where: { id: app.id, status: { in: LOAN_DB_STATUSES[gate.from] } }, data });
+        if (!claimed.count) throw httpError(409, 'ALREADY_REVIEWED');
+        if (target === 'APPROVED_NOT_DISBURSED') {
+          // Reservation is already counted in this position; a
+          // negative available balance means insufficient capital and
+          // the whole approval rolls back.
+          const position = await fundingPosition(tx);
+          if (position.availableBwp < 0) {
+            throw httpError(422, 'INSUFFICIENT_COMPANY_FUNDS', {
+              availableBwp: lib.roundMoney(position.availableBwp + amount), requiredBwp: amount });
+          }
+        }
+        return tx.loanApplication.findUnique({ where: { id: app.id } });
+      });
+    } catch (e) {
+      if (e && e.error === 'INSUFFICIENT_COMPANY_FUNDS') {
+        return res.status(422).json({ error: e.error, availableBwp: e.availableBwp,
+          requiredBwp: e.requiredBwp, credited: false,
+          message: 'Insufficient available company capital to reserve for this loan. '
+            + 'Set or add company capital first; nothing was approved or credited.' });
+      }
+      throw e;
+    }
+    const messages = {
+      APPROVED_NOT_DISBURSED: ['Loan approved — disbursement pending',
+        `Your BWP ${amount.toFixed(2)} loan was approved and capital reserved. Funds have NOT been credited yet; `
+        + `total repayable is BWP ${num(app.totalRepayableBwp).toFixed(2)} including the displayed fee, which is not collected upfront.`],
+      REJECTED: ['Loan application update',
+        `Your loan application was rejected: ${reason}. No fee was collected and nothing was credited.`],
+      ON_HOLD: ['Loan application on hold',
+        `Your loan application is ON_HOLD: ${reason}. No fee was collected and nothing was credited.`],
+      PENDING_APPROVAL: ['Loan application back under review',
+        'Your loan application is PENDING_APPROVAL again. No fee was collected and nothing was credited.'],
+    };
+    const [title, body] = messages[target];
+    await notify(prisma, app.userId, title, body);
+    await audit(prisma, 'ADMIN', req.admin.id, `LOAN_${target}`, 'LoanApplication', app.id,
+      { from: gate.from, to: target, amountBwp: amount, reason: reason || null,
+        reservedBwp: target === 'APPROVED_NOT_DISBURSED' ? amount : null,
+        feeCollectionStatus: 'NOT_COLLECTED', credited: false });
+    const funding = target === 'APPROVED_NOT_DISBURSED' ? await fundingPosition(prisma) : undefined;
+    return res.json({ application: publicLoanApplication(updated), status: target,
+      disbursed: false, credited: false, feeCollected: false,
+      ...(funding ? { funding: { ...funding, entries: undefined } } : {}),
+      message: target === 'APPROVED_NOT_DISBURSED'
+        ? 'Application approved and capital reserved. No funds have been credited; disbursement is a separate admin confirmation.'
+        : `Loan application moved to ${target}. Nothing was credited and no fee was collected.` });
+  }
+  const reasonSchema = z.object({
+    reason: z.string().trim().min(3).max(500),
+    note: z.string().max(500).optional(),
+  });
+  router.post('/admin/loan-applications/:id/approve', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({ note: z.string().max(500).optional() }), req.body ?? {}, res);
+    if (!body) return undefined;
+    return transitionLoan(req, res, 'APPROVED_NOT_DISBURSED', { note: body.note });
+  }));
+  router.post('/admin/loan-applications/:id/reject', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(reasonSchema, req.body, res); if (!body) return undefined;
+    return transitionLoan(req, res, 'REJECTED', body);
+  }));
+  router.post('/admin/loan-applications/:id/hold', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(reasonSchema, req.body, res); if (!body) return undefined;
+    return transitionLoan(req, res, 'ON_HOLD', body);
+  }));
+  router.post('/admin/loan-applications/:id/resume', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({ note: z.string().max(500).optional() }), req.body ?? {}, res);
+    if (!body) return undefined;
+    return transitionLoan(req, res, 'PENDING_APPROVAL', { note: body.note });
+  }));
+  // Generic status change (DISBURSED must go through /disburse so the
+  // credit, reference and loan record are created atomically).
+  router.post('/admin/loan-applications/:id/status', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      status: z.string().trim().min(3).max(40),
+      reason: z.string().trim().min(3).max(500).optional(),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const target = lib.normalizeLoanStatus(body.status);
+    if (!target) return res.status(422).json({ error: 'UNKNOWN_LOAN_STATUS' });
+    if (target === 'DISBURSED') {
+      return res.status(422).json({ error: 'USE_DISBURSE_ENDPOINT',
+        message: 'Use POST /admin/loan-applications/:id/disburse to confirm disbursement.' });
+    }
+    return transitionLoan(req, res, target, body);
+  }));
+  // Legacy review endpoint, extended with ON_HOLD.
+  router.post('/admin/loan-applications/:id/review', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      decision: z.enum(['APPROVED', 'APPROVED_NOT_DISBURSED', 'REJECTED', 'ON_HOLD', 'PENDING_APPROVAL']),
+      reason: z.string().trim().min(3).max(500).optional(),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const target = lib.normalizeLoanStatus(body.decision);
+    return transitionLoan(req, res, target,
+      { reason: body.reason || body.note, note: body.note });
   }));
 
-  router.post('/admin/loan-applications/:id/disburse', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
+  // Disburse: admin confirmation credits the wallet exactly once with
+  // a unique disbursement reference; repeats return the original.
+  router.post('/admin/loan-applications/:id/disburse', financeAdmin, asyncH(async (req, res) => {
     const body = parse(z.object({
       confirmDisbursed: z.literal(true),
-      externalPaymentReference: z.string().trim().min(3).max(80),
-    }), req.body, res); if (!body) return;
+      amount: z.number().positive().max(100000000).optional(),
+      externalPaymentReference: z.string().trim().min(3).max(80).optional(),
+      disbursementReference: z.string().trim().min(6).max(80).optional(),
+      idempotencyKey: z.string().trim().min(4).max(120).optional(),
+    }), req.body, res); if (!body) return undefined;
     const prisma = getPrisma();
-    const app = await prisma.loanApplication.findUnique({ where: { id: req.params.id }, include: { loan: true } });
+    const app = await prisma.loanApplication.findUnique({
+      where: { id: req.params.id }, include: { loan: true } });
     if (!app) return res.status(404).json({ error: 'NOT_FOUND' });
-    if (app.disbursementStatus === 'DISBURSED' && app.loan) {
+    const decision = lib.disbursementDecision({ status: app.status,
+      disbursementStatus: app.disbursementStatus, amount: body.amount,
+      principalBwp: num(app.amountBwp), alreadyDisbursed: Boolean(app.loan) });
+    if (decision.duplicate) {
       const w = await prisma.wallet.findUnique({ where: { userId: app.userId } });
-      return res.json({ duplicate: true, disbursed: true, application: app, loan: app.loan,
+      return res.json({ duplicate: true, disbursed: true, credited: false,
+        application: publicLoanApplication(app),
+        disbursementReference: app.disbursementReference,
+        disbursedByAdminId: app.disbursedByAdminId, disbursedAt: app.disbursedAt,
+        disbursedAmountBwp: num(app.disbursedAmountBwp) ?? num(app.amountBwp),
         balanceBwp: num(w?.balanceBwp) ?? 0,
         message: 'Loan already disbursed once. No additional credit was made.' });
     }
-    if (app.status !== 'APPROVED' || app.disbursementStatus !== 'PENDING_DISBURSEMENT') {
-      return res.status(422).json({ error: 'NOT_PENDING_DISBURSEMENT',
-        status: app.status, disbursementStatus: app.disbursementStatus,
-        message: 'Only an approved application pending disbursement can be disbursed. Nothing was credited.' });
+    if (!decision.ok) {
+      return res.status(decision.httpStatus).json({ error: decision.error,
+        status: decision.status, credited: false, message: decision.message });
     }
-    const reference = lib.generateReference('ZAKA-LOAN');
+    const reference = body.disbursementReference || lib.generateReference('ZAKA-DISB');
+    if (body.disbursementReference) {
+      const clash = await prisma.loanApplication.findUnique({
+        where: { disbursementReference: reference } });
+      if (clash && clash.id !== app.id) {
+        return res.status(409).json({ error: 'DUPLICATE_DISBURSEMENT_REFERENCE',
+          message: 'That disbursement reference is already used by another loan.' });
+      }
+    }
+    const amount = decision.amountBwp;
+    const now = new Date();
     const result = await prisma.$transaction(async (tx) => {
       const claimed = await tx.loanApplication.updateMany({
-        where: { id: app.id, status: 'APPROVED', disbursementStatus: 'PENDING_DISBURSEMENT' },
-        data: { disbursementStatus: 'DISBURSED', disbursementReference: body.externalPaymentReference,
-          disbursedAt: new Date(), feeCollectionStatus: 'NOT_COLLECTED' } });
+        where: { id: app.id, status: { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] },
+          disbursementStatus: { not: 'DISBURSED' } },
+        data: { status: 'DISBURSED', disbursementStatus: 'DISBURSED',
+          disbursementReference: reference,
+          externalPaymentReference: body.externalPaymentReference || null,
+          disbursedByAdminId: req.admin.id, disbursedAmountBwp: amount, disbursedAt: now,
+          reservedBwp: null, feeCollectionStatus: 'NOT_COLLECTED' } });
       if (!claimed.count) throw httpError(409, 'ALREADY_DISBURSED');
-      const dueAt = new Date(); dueAt.setMonth(dueAt.getMonth() + app.termMonths);
+      const position = await fundingPosition(tx);
+      if (position.availableBwp < 0) throw httpError(422, 'INSUFFICIENT_COMPANY_FUNDS');
+      const dueAt = new Date(now); dueAt.setMonth(dueAt.getMonth() + app.termMonths);
       const loan = await tx.loan.create({ data: { userId: app.userId, applicationId: app.id,
         principalBwp: app.amountBwp, feeBwp: app.feeBwp, totalRepayableBwp: app.totalRepayableBwp,
-        outstandingBwp: app.totalRepayableBwp, termMonths: app.termMonths, dueAt } });
-      const wallet = await creditWallet(tx, app.userId, num(app.amountBwp));
-      await tx.transaction.create({ data: { userId: app.userId, type: 'LOAN_DISBURSEMENT', status: 'COMPLETED',
-        amountBwp: app.amountBwp, balanceAfterBwp: wallet.balanceBwp, reference,
-        idempotencyKey: `loan-disburse:${app.id}`,
-        narration: `Loan disbursement confirmed by admin (external reference ${body.externalPaymentReference}). Fee not collected.` } });
+        outstandingBwp: app.totalRepayableBwp, termMonths: app.termMonths, dueAt, disbursedAt: now } });
+      const wallet = await creditWallet(tx, app.userId, amount);
+      await tx.transaction.create({ data: { userId: app.userId, type: 'LOAN_DISBURSEMENT',
+        status: 'COMPLETED', amountBwp: amount, balanceAfterBwp: wallet.balanceBwp,
+        reference, idempotencyKey: `loan-disburse:${app.id}`,
+        narration: `Loan disbursement confirmed by admin ${req.admin.id} (reference ${reference}`
+          + `${body.externalPaymentReference ? `, external ${body.externalPaymentReference}` : ''}). Fee not collected.` } });
       await tx.notification.create({ data: { userId: app.userId, title: 'Loan disbursed',
-        body: `BWP ${num(app.amountBwp).toFixed(2)} credited to your Zaka wallet. Total repayable `
-          + `BWP ${num(app.totalRepayableBwp).toFixed(2)} including the displayed fee.` } });
+        body: `BWP ${amount.toFixed(2)} credited to your Zaka wallet. Disbursement reference ${reference}. `
+          + `Total repayable BWP ${num(app.totalRepayableBwp).toFixed(2)} including the displayed fee.` } });
       const application = await tx.loanApplication.findUnique({ where: { id: app.id } });
       return { application, loan, balanceBwp: num(wallet.balanceBwp) };
     });
     await audit(prisma, 'ADMIN', req.admin.id, 'LOAN_DISBURSED', 'LoanApplication', app.id,
-      { amountBwp: num(app.amountBwp), reference, externalPaymentReference: body.externalPaymentReference });
-    return res.json({ ...result, disbursed: true, feeCollected: false, reference,
-      message: 'Disbursement confirmed and credited. The fee remains NOT_COLLECTED.' });
+      { amountBwp: amount, disbursementReference: reference,
+        externalPaymentReference: body.externalPaymentReference || null, disbursedAt: now });
+    return res.json({ application: publicLoanApplication(result.application),
+      loan: { ...result.loan, principalBwp: num(result.loan.principalBwp),
+        outstandingBwp: num(result.loan.outstandingBwp) },
+      disbursed: true, credited: true, feeCollected: false,
+      disbursementReference: reference, reference,
+      disbursedByAdminId: req.admin.id, disbursedAt: now, disbursedAmountBwp: amount,
+      balanceBwp: result.balanceBwp,
+      message: 'Disbursement confirmed and credited once. The fee remains NOT_COLLECTED.' });
+  }));
+
+  // ---- admin transaction-reference review ----
+  router.get('/admin/transaction-references', requireAdmin(), asyncH(async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const status = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+    const createdAt = dateRange(req.query);
+    const submissions = await getPrisma().transactionReferenceSubmission.findMany({
+      where: { ...(status ? { status } : {}), ...(createdAt ? { submittedAt: createdAt } : {}),
+        ...(q ? { OR: [{ transactionId: { contains: q.toUpperCase() } },
+          { destinationNumber: { contains: q } },
+          { user: { fullName: { contains: q, mode: 'insensitive' } } },
+          { user: { phone: { contains: q } } },
+          { user: { email: { contains: q, mode: 'insensitive' } } }] } : {}) },
+      orderBy: { submittedAt: 'desc' }, take: 300,
+      include: { user: { select: { id: true, fullName: true, phone: true, email: true } } } });
+    return res.json({ submissions: submissions.map(publicTxReference) });
+  }));
+  router.post('/admin/transaction-references/:id/review', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      decision: z.enum(['VERIFIED', 'REJECTED']),
+      reason: z.string().trim().min(3).max(500).optional(),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    const submission = await prisma.transactionReferenceSubmission.findUnique({
+      where: { id: req.params.id } });
+    if (!submission) return res.status(404).json({ error: 'NOT_FOUND' });
+    if (body.decision === 'VERIFIED' && (submission.simulated || submission.isDemoDestination)) {
+      return res.status(422).json({ error: 'DEMO_REFERENCE_CANNOT_BE_VERIFIED',
+        status: submission.status, simulated: true,
+        message: 'A reference submitted against the simulated demo destination 0000000000 '
+          + 'is not a real payment and can never be verified. Nothing was credited and no fee was collected.' });
+    }
+    if (body.decision === 'REJECTED' && !(body.reason || body.note)) {
+      return res.status(422).json({ error: 'REASON_REQUIRED',
+        message: 'A reason is required to reject a transaction reference.' });
+    }
+    if (!['PENDING_REVIEW', 'SIMULATED'].includes(submission.status)) {
+      return res.status(422).json({ error: 'ALREADY_REVIEWED', status: submission.status });
+    }
+    const claimed = await prisma.transactionReferenceSubmission.updateMany({
+      where: { id: submission.id, status: submission.status },
+      data: { status: body.decision, reviewedByAdminId: req.admin.id, reviewedAt: new Date(),
+        reviewNote: body.reason || body.note || null } });
+    if (!claimed.count) return res.status(409).json({ error: 'ALREADY_REVIEWED' });
+    await notify(prisma, submission.userId, 'Transaction reference reviewed',
+      `Transaction ID ${submission.transactionId} was marked ${body.decision}`
+      + `${body.reason || body.note ? `: ${body.reason || body.note}` : ''}. `
+      + 'This does not by itself credit your wallet or change your loan status.');
+    await audit(prisma, 'ADMIN', req.admin.id, `TRANSACTION_REFERENCE_${body.decision}`,
+      'TransactionReferenceSubmission', submission.id,
+      { transactionId: submission.transactionId, amountBwp: num(submission.amountBwp),
+        simulated: submission.simulated, reason: body.reason || body.note || null });
+    const updated = await prisma.transactionReferenceSubmission.findUnique({
+      where: { id: submission.id } });
+    return res.json({ submission: publicTxReference(updated), status: body.decision,
+      credited: false, feeCollected: false });
+  }));
+
+  // ---- admin company funding ----
+  router.get('/admin/funding', requireAdmin(), asyncH(async (req, res) => {
+    const funding = await fundingPosition(getPrisma());
+    return res.json({ funding,
+      note: 'Initial capital is admin-entered and unverified unless separately evidenced (default P0). '
+        + 'Approval reserves capital; disbursement reduces available capital. Licensing status: not_verified.' });
+  }));
+  async function upsertFunding(prisma, data) {
+    return prisma.companyFunding.upsert({ where: { id: 'company' },
+      create: { id: 'company', ...data }, update: data });
+  }
+  router.post('/admin/funding/initial-capital', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      amount: z.number().min(0).max(999999999999),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    const amount = lib.roundMoney(body.amount);
+    const before = await fundingPosition(prisma);
+    const funding = await prisma.$transaction(async (tx) => {
+      await upsertFunding(tx, { initialCapitalBwp: amount, initialCapitalVerified: false,
+        initialCapitalSetBy: req.admin.id, initialCapitalSetAt: new Date(), updatedBy: req.admin.id });
+      await tx.fundingEntry.create({ data: { kind: 'INITIAL_CAPITAL_SET', amountBwp: amount,
+        reference: lib.generateReference('ZAKA-FUND'), adminId: req.admin.id,
+        note: body.note || `Initial capital set (was BWP ${before.initialCapitalBwp.toFixed(2)}); admin-entered, unverified` } });
+      return fundingPosition(tx);
+    });
+    await audit(prisma, 'ADMIN', req.admin.id, 'FUNDING_INITIAL_CAPITAL_SET', 'CompanyFunding', 'company',
+      { amountBwp: amount, previousBwp: before.initialCapitalBwp, verified: false });
+    return res.json({ funding, message: 'Initial capital recorded as admin-entered and unverified. '
+      + 'It is not evidence of funds held and makes no licensing claim.' });
+  }));
+  router.post('/admin/funding/add-capital', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      amount: z.number().positive().max(999999999999),
+      reference: z.string().trim().min(3).max(80).optional(),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    const amount = lib.roundMoney(body.amount);
+    const entry = await prisma.fundingEntry.create({ data: { kind: 'CAPITAL_ADDED',
+      amountBwp: amount, reference: body.reference || lib.generateReference('ZAKA-FUND'),
+      adminId: req.admin.id, note: body.note || null } });
+    await audit(prisma, 'ADMIN', req.admin.id, 'FUNDING_CAPITAL_ADDED', 'FundingEntry', entry.id,
+      { amountBwp: amount, reference: entry.reference });
+    return res.status(201).json({ entry: { ...entry, amountBwp: num(entry.amountBwp) },
+      funding: await fundingPosition(prisma) });
+  }));
+  router.post('/admin/funding/withdraw', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      amount: z.number().positive().max(999999999999),
+      reason: z.string().trim().min(3).max(500),
+      reference: z.string().trim().min(3).max(80).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    const amount = lib.roundMoney(body.amount);
+    let entry;
+    try {
+      entry = await prisma.$transaction(async (tx) => {
+        const position = await fundingPosition(tx);
+        const decision = lib.fundingWithdrawalDecision({ amount, availableBwp: position.availableBwp });
+        if (!decision.ok) throw httpError(422, decision.error, { availableBwp: position.availableBwp });
+        return tx.fundingEntry.create({ data: { kind: 'FUNDING_WITHDRAWAL',
+          amountBwp: -amount, reference: body.reference || lib.generateReference('ZAKA-FUND'),
+          adminId: req.admin.id, note: body.reason } });
+      });
+    } catch (e) {
+      if (e && e.error === 'INSUFFICIENT_AVAILABLE_CAPITAL') {
+        return res.status(422).json({ error: e.error, availableBwp: e.availableBwp,
+          message: 'Funding withdrawal exceeds available capital. Reserved, disbursed and reserve amounts are not available.' });
+      }
+      throw e;
+    }
+    await audit(prisma, 'ADMIN', req.admin.id, 'FUNDING_WITHDRAWAL', 'FundingEntry', entry.id,
+      { amountBwp: amount, reference: entry.reference, reason: body.reason });
+    return res.status(201).json({ entry: { ...entry, amountBwp: num(entry.amountBwp) },
+      funding: await fundingPosition(prisma) });
+  }));
+  router.put('/admin/funding/reserves', financeAdmin, asyncH(async (req, res) => {
+    const body = parse(z.object({
+      reserveBwp: z.number().min(0).max(999999999999),
+      note: z.string().max(500).optional(),
+    }), req.body, res); if (!body) return undefined;
+    const prisma = getPrisma();
+    const reserveBwp = lib.roundMoney(body.reserveBwp);
+    const funding = await prisma.$transaction(async (tx) => {
+      await upsertFunding(tx, { reserveBwp, updatedBy: req.admin.id });
+      await tx.fundingEntry.create({ data: { kind: 'RESERVE_SET', amountBwp: reserveBwp,
+        reference: lib.generateReference('ZAKA-FUND'), adminId: req.admin.id,
+        note: body.note || 'Reserves updated' } });
+      return fundingPosition(tx);
+    });
+    await audit(prisma, 'ADMIN', req.admin.id, 'FUNDING_RESERVES_SET', 'CompanyFunding', 'company',
+      { reserveBwp });
+    return res.json({ funding });
   }));
 
   // ---- admin configuration ----
@@ -1340,16 +2070,29 @@ function createRouter() {
       note: 'Display/calculation only for new applications. Fee collection remains disabled and unauthorised.' });
   }));
 
-  router.put('/admin/config/wallet', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
+  router.put('/admin/config/wallet', financeAdmin, asyncH(async (req, res) => {
     const body = parse(z.object({
-      minWithdrawalBwp: z.number().min(lib.ZAKA.minWithdrawalBwp).max(100000).optional(),
-    }), req.body, res); if (!body) return;
+      minWithdrawalBwp: z.number().min(lib.ZAKA.minWithdrawalBwp).max(1000000).optional(),
+      // null or 0 clears the maximum; otherwise it must cover the minimum.
+      maxWithdrawalBwp: z.number().min(0).max(100000000).nullable().optional(),
+    }).refine((b) => b.minWithdrawalBwp !== undefined || b.maxWithdrawalBwp !== undefined,
+      { message: 'Provide minWithdrawalBwp and/or maxWithdrawalBwp.' }), req.body, res);
+    if (!body) return undefined;
     const prisma = getPrisma();
+    const min = body.minWithdrawalBwp ?? await getWithdrawalMin(prisma);
+    if (body.maxWithdrawalBwp && body.maxWithdrawalBwp < min) {
+      return res.status(422).json({ error: 'MAX_BELOW_MIN_WITHDRAWAL',
+        message: 'Maximum withdrawal cannot be below the minimum withdrawal.' });
+    }
     if (body.minWithdrawalBwp !== undefined) {
       await setConfig(prisma, req, 'min_withdrawal_bwp', body.minWithdrawalBwp);
     }
+    if (body.maxWithdrawalBwp !== undefined) {
+      await setConfig(prisma, req, 'max_withdrawal_bwp', body.maxWithdrawalBwp || 0);
+    }
     return res.json({ ok: true, minWithdrawalBwp: await getWithdrawalMin(prisma),
-      note: 'Minimum withdrawal cannot be set below P200.' });
+      maxWithdrawalBwp: await getWithdrawalMax(prisma),
+      note: 'Minimum withdrawal cannot be set below P200. A null maximum means no admin-configured maximum.' });
   }));
 
   router.put('/admin/config/promo', requireAdmin('SUPER_ADMIN', 'FINANCE_ADMIN'), asyncH(async (req, res) => {
@@ -1393,8 +2136,17 @@ function createRouter() {
 
   router.get('/admin/transactions', requireAdmin(), asyncH(async (req, res) => {
     const type = req.query.type ? String(req.query.type) : undefined;
+    const status = req.query.status ? String(req.query.status) : undefined;
+    const q = String(req.query.q || '').trim();
+    const createdAt = dateRange(req.query);
     const transactions = await getPrisma().transaction.findMany({
-      where: type ? { type } : {}, orderBy: { createdAt: 'desc' }, take: 300,
+      where: { ...(type ? { type } : {}), ...(status ? { status } : {}),
+        ...(createdAt ? { createdAt } : {}),
+        ...(q ? { OR: [{ reference: { contains: q, mode: 'insensitive' } },
+          { narration: { contains: q, mode: 'insensitive' } },
+          { user: { fullName: { contains: q, mode: 'insensitive' } } },
+          { user: { phone: { contains: q } } }] } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 300,
       include: { user: { select: { id: true, fullName: true, phone: true } } } });
     return res.json({ transactions: transactions.map((t) => ({
       ...t, amountBwp: num(t.amountBwp), balanceAfterBwp: num(t.balanceAfterBwp),
@@ -1444,8 +2196,138 @@ function createRouter() {
     return res.json({ ok: true });
   }));
 
+  // CSV export for admin review datasets. Every export is audit-logged.
+  router.get('/admin/export/:dataset', requireAdmin(), asyncH(async (req, res) => {
+    const prisma = getPrisma();
+    const dataset = String(req.params.dataset).replace(/\.csv$/i, '');
+    const q = String(req.query.q || '').trim();
+    const status = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+    const createdAt = dateRange(req.query);
+    let rows; let columns;
+    if (dataset === 'loan-applications') {
+      const canonical = status ? lib.normalizeLoanStatus(status) : undefined;
+      const apps = await prisma.loanApplication.findMany({
+        where: { ...(canonical ? { status: canonical === 'PENDING_APPROVAL'
+            ? { in: ['PENDING_APPROVAL', 'PENDING_REVIEW'] }
+            : canonical === 'APPROVED_NOT_DISBURSED'
+              ? { in: ['APPROVED_NOT_DISBURSED', 'APPROVED'] } : canonical } : {}),
+          ...(createdAt ? { createdAt } : {}),
+          ...(q ? { OR: [{ purpose: { contains: q, mode: 'insensitive' } },
+            { user: { fullName: { contains: q, mode: 'insensitive' } } },
+            { user: { phone: { contains: q } } }] } : {}) },
+        orderBy: { createdAt: 'desc' }, take: 5000,
+        include: { user: { select: { fullName: true, phone: true, email: true } } } });
+      columns = ['id', 'userName', 'userPhone', 'userEmail', 'amountBwp', 'feeBwp', 'feeCollectionStatus',
+        'totalRepayableBwp', 'termMonths', 'purpose', 'status', 'statusReason',
+        'approvedByAdminId', 'approvedAt', 'disbursementReference', 'disbursedByAdminId',
+        'disbursedAmountBwp', 'disbursedAt', 'createdAt'];
+      rows = apps.map((a) => ({ id: a.id, userName: a.user.fullName, userPhone: a.user.phone,
+        userEmail: a.user.email, amountBwp: num(a.amountBwp), feeBwp: num(a.feeBwp),
+        feeCollectionStatus: a.feeCollectionStatus, totalRepayableBwp: num(a.totalRepayableBwp),
+        termMonths: a.termMonths, purpose: a.purpose,
+        status: lib.normalizeLoanStatus(a.status, a.disbursementStatus),
+        statusReason: a.statusReason, approvedByAdminId: a.approvedByAdminId,
+        approvedAt: a.approvedAt, disbursementReference: a.disbursementReference,
+        disbursedByAdminId: a.disbursedByAdminId, disbursedAmountBwp: num(a.disbursedAmountBwp),
+        disbursedAt: a.disbursedAt, createdAt: a.createdAt }));
+    } else if (dataset === 'transaction-references') {
+      const subs = await prisma.transactionReferenceSubmission.findMany({
+        where: { ...(status ? { status } : {}), ...(createdAt ? { submittedAt: createdAt } : {}),
+          ...(q ? { OR: [{ transactionId: { contains: q.toUpperCase() } },
+            { user: { fullName: { contains: q, mode: 'insensitive' } } },
+            { user: { phone: { contains: q } } }] } : {}) },
+        orderBy: { submittedAt: 'desc' }, take: 5000,
+        include: { user: { select: { fullName: true, phone: true, email: true } } } });
+      columns = ['id', 'userName', 'userPhone', 'loanApplicationId', 'transactionId', 'amountBwp',
+        'destinationNumber', 'isDemoDestination', 'simulated', 'status', 'submittedAt',
+        'reviewedByAdminId', 'reviewedAt', 'reviewNote'];
+      rows = subs.map((x) => ({ id: x.id, userName: x.user.fullName, userPhone: x.user.phone,
+        loanApplicationId: x.loanApplicationId, transactionId: x.transactionId,
+        amountBwp: num(x.amountBwp), destinationNumber: x.destinationNumber,
+        isDemoDestination: x.isDemoDestination, simulated: x.simulated, status: x.status,
+        submittedAt: x.submittedAt, reviewedByAdminId: x.reviewedByAdminId,
+        reviewedAt: x.reviewedAt, reviewNote: x.reviewNote }));
+    } else if (dataset === 'wallets' || dataset === 'users') {
+      const users = await prisma.user.findMany({
+        where: q ? { OR: [{ fullName: { contains: q, mode: 'insensitive' } },
+          { phone: { contains: q } }, { email: { contains: q, mode: 'insensitive' } }] } : {},
+        orderBy: { createdAt: 'desc' }, take: 5000,
+        include: { wallet: { select: { balanceBwp: true } } } });
+      columns = ['id', 'fullName', 'phone', 'email', 'status', 'verificationStatus',
+        'balanceBwp', 'createdAt'];
+      rows = users.map((u) => ({ id: u.id, fullName: u.fullName, phone: u.phone, email: u.email,
+        status: u.status, verificationStatus: u.verificationStatus,
+        balanceBwp: num(u.wallet?.balanceBwp) ?? 0, createdAt: u.createdAt }));
+    } else if (dataset === 'withdrawals' || dataset === 'deposits') {
+      const kind = dataset === 'withdrawals' ? 'WITHDRAWAL' : 'DEPOSIT';
+      const requests = await prisma.paymentRequest.findMany({
+        where: { kind, ...(status ? { status: kind === 'WITHDRAWAL' && status === 'PENDING'
+            ? { in: ['PENDING', 'PENDING_PROCESSING'] } : status } : {}),
+          ...(createdAt ? { createdAt } : {}),
+          ...(q ? { OR: [{ reference: { contains: q, mode: 'insensitive' } },
+            { user: { fullName: { contains: q, mode: 'insensitive' } } },
+            { user: { phone: { contains: q } } }] } : {}) },
+        orderBy: { createdAt: 'desc' }, take: 5000,
+        include: { user: { select: { fullName: true, phone: true } } } });
+      columns = ['id', 'userName', 'userPhone', 'kind', 'status', 'amountBwp', 'reference',
+        'confirmationReference', 'deductedAt', 'completedAt', 'failedAt', 'failureReason',
+        'refundAmountBwp', 'refundedAt', 'rejectionReason', 'createdAt'];
+      rows = requests.map((r) => ({ id: r.id, userName: r.user.fullName, userPhone: r.user.phone,
+        kind: r.kind, status: r.kind === 'WITHDRAWAL'
+          ? lib.normalizeWithdrawalStatus(r.status) : r.status,
+        amountBwp: num(r.amountBwp), reference: r.reference,
+        confirmationReference: r.confirmationReference, deductedAt: r.deductedAt,
+        completedAt: r.completedAt, failedAt: r.failedAt, failureReason: r.failureReason,
+        refundAmountBwp: num(r.refundAmountBwp), refundedAt: r.refundedAt,
+        rejectionReason: r.rejectionReason, createdAt: r.createdAt }));
+    } else if (dataset === 'funding') {
+      const funding = await fundingPosition(prisma);
+      columns = ['kind', 'amountBwp', 'reference', 'note', 'adminId', 'createdAt'];
+      rows = funding.entries.map((e) => ({ kind: e.kind, amountBwp: e.amountBwp,
+        reference: e.reference, note: e.note, adminId: e.adminId, createdAt: e.createdAt }));
+    } else if (dataset === 'transactions') {
+      const txs = await prisma.transaction.findMany({
+        where: { ...(status ? { status } : {}), ...(createdAt ? { createdAt } : {}),
+          ...(q ? { reference: { contains: q, mode: 'insensitive' } } : {}) },
+        orderBy: { createdAt: 'desc' }, take: 5000,
+        include: { user: { select: { fullName: true, phone: true } } } });
+      columns = ['id', 'userName', 'userPhone', 'type', 'status', 'amountBwp',
+        'balanceAfterBwp', 'reference', 'narration', 'createdAt'];
+      rows = txs.map((t) => ({ id: t.id, userName: t.user.fullName, userPhone: t.user.phone,
+        type: t.type, status: t.status, amountBwp: num(t.amountBwp),
+        balanceAfterBwp: num(t.balanceAfterBwp), reference: t.reference,
+        narration: t.narration, createdAt: t.createdAt }));
+    } else if (dataset === 'audit-logs') {
+      if (req.admin.role !== 'SUPER_ADMIN') {
+        return res.status(403).json({ error: 'FORBIDDEN',
+          message: 'Only a Super Admin may export the audit log.' });
+      }
+      const logs = await prisma.auditLog.findMany({
+        where: { ...(createdAt ? { createdAt } : {}),
+          ...(q ? { OR: [{ action: { contains: q, mode: 'insensitive' } },
+            { actorId: { contains: q } }] } : {}) },
+        orderBy: { createdAt: 'desc' }, take: 5000 });
+      columns = ['id', 'actorType', 'actorId', 'action', 'entityType', 'entityId', 'createdAt'];
+      rows = logs;
+    } else {
+      return res.status(404).json({ error: 'UNKNOWN_DATASET',
+        datasets: ['loan-applications', 'transaction-references', 'wallets', 'withdrawals',
+          'deposits', 'funding', 'transactions', 'audit-logs'] });
+    }
+    await audit(prisma, 'ADMIN', req.admin.id, 'CSV_EXPORTED', 'Export', dataset,
+      { rows: rows.length, q: q || null, status: status || null });
+    return sendCsv(res, `zaka-${dataset}.csv`, rows, columns);
+  }));
+
   router.get('/admin/audit-logs', requireAdmin('SUPER_ADMIN'), asyncH(async (req, res) => {
-    const logs = await getPrisma().auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+    const q = String(req.query.q || '').trim();
+    const action = req.query.action ? String(req.query.action) : undefined;
+    const createdAt = dateRange(req.query);
+    const logs = await getPrisma().auditLog.findMany({
+      where: { ...(action ? { action } : {}), ...(createdAt ? { createdAt } : {}),
+        ...(q ? { OR: [{ action: { contains: q, mode: 'insensitive' } },
+          { actorId: { contains: q } }, { entityId: { contains: q } }] } : {}) },
+      orderBy: { createdAt: 'desc' }, take: 500 });
     return res.json({ logs });
   }));
 

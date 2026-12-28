@@ -9,8 +9,25 @@ that did not happen:
 
 - Deposits are `PENDING_VERIFICATION` requests; the wallet is credited
   only when an admin verifies receipt of real funds.
-- Withdrawals are `PENDING_PROCESSING` requests (minimum P200); the
-  wallet is deducted only when an admin processes the payout.
+- Withdrawals are `PENDING` requests (minimum P200, admin-configurable
+  maximum; `PENDING_PROCESSING` is kept as a legacy alias). Admin
+  processing (`PROCESSING`) deducts atomically; `COMPLETED` requires a
+  provider/admin confirmation reference; `FAILED` requires a reason and
+  refunds a deducted amount exactly once.
+- Loan workflow: `PENDING_APPROVAL` → `APPROVED_NOT_DISBURSED`
+  (approval reserves company capital and credits **no** wallet) →
+  `DISBURSED` (admin confirmation, unique disbursement reference,
+  single atomic credit, admin/date/amount recorded). `REJECTED` and
+  `ON_HOLD` require a reason; only SUPER_ADMIN / FINANCE_ADMIN may
+  change a loan status.
+- Company funding is admin-entered: initial capital defaults to **P0**,
+  an unverified placeholder (amounts above P1,000,000 supported).
+  Available = capital + repayments − allocated (approved, not
+  disbursed) − disbursed − reserves.
+- Transaction references submitted against the simulated demo
+  destination `0000000000` are saved as `SIMULATED`: not real payments,
+  never verified, no fee collected, no loan approved or disbursed.
+  Transaction IDs are format-validated and globally unique.
 - The loan fee (default 20%, admin-configurable) is calculated and
   displayed only. Fee collection is disabled: pay-fee returns
   403 `FEE_COLLECTION_NOT_AUTHORISED` and deducts nothing.
@@ -41,7 +58,7 @@ returns an honest **503** `DATABASE_NOT_CONFIGURED`.
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | GET | `/health`, `/api/health` | – | Brand/tagline, database status, payment-service description, `feeCollectionEnabled:false`, `licensingStatus:"not_verified"`. |
-| GET | `/api/config` | – | Loan fee %, fee collection disabled, min withdrawal, joining-reward promo state, `orangeMoneyReceiving {number, isTestDestination, warning}`, licensing note. |
+| GET | `/api/config` | – | Loan fee %, fee collection disabled, min/max withdrawal, `demoTransactionDestination` (simulated `0000000000`), joining-reward promo state, `orangeMoneyReceiving {number, isTestDestination, warning}`, licensing note. |
 
 ## Auth & profile
 
@@ -61,11 +78,11 @@ returns an honest **503** `DATABASE_NOT_CONFIGURED`.
 
 | Method | Path | Auth | Body / notes |
 |---|---|---|---|
-| GET | `/api/wallet` | user | Balance, breakdown, pending deposit/withdrawal totals (explicitly not in the balance / not yet deducted), masked registered Orange Money, deposit instructions with test-destination flag, min withdrawal. |
+| GET | `/api/wallet` | user | Balance, `totalReceivedBwp`, `pendingDisbursements` (approved-not-disbursed, not in balance), `withdrawalHistory`, breakdown, pending deposit/withdrawal totals, masked registered Orange Money, deposit instructions with test-destination flag, min/max withdrawal. |
 | POST | `/api/wallet/deposit` | user | `{amount, senderPhone?, externalReference?, note?, idempotencyKey?}` → 201 `PENDING_VERIFICATION`, `credited:false`, balance unchanged. Response includes the receiving number and `isTestDestination`. |
 | POST | `/api/wallet/topup` | user | Alias of deposit: same pending-verification request, never an instant credit. |
 | GET | `/api/wallet/deposits` | user | Own deposit requests and their statuses. |
-| POST | `/api/wallet/withdraw` | user | `{amount, pin?, idempotencyKey?}` → 201 `PENDING_PROCESSING`, `deducted:false`. Minimum P200 (422 `BELOW_MINIMUM_WITHDRAWAL`), registered payout number required, balance checked at request time but **not reserved**. |
+| POST | `/api/wallet/withdraw` | user | `{amount, pin?, idempotencyKey?}` → 201 `PENDING` (alias `PENDING_PROCESSING`), `deducted:false`. Minimum P200 (422 `BELOW_MINIMUM_WITHDRAWAL`), admin maximum (422 `ABOVE_MAXIMUM_WITHDRAWAL`), registered payout number required, balance checked at request time but **not reserved**. |
 | GET | `/api/wallet/withdrawals` | user | Own withdrawal requests and their statuses. |
 | POST | `/api/wallet/transfer` | user | `{recipientPhone, amount, pin, narration?, idempotencyKey?}` internal Zaka-to-Zaka transfer. Atomic conditional debit + credit; success only after commit. 404 unknown recipient, 422 insufficient balance / over limit. |
 | POST | `/api/wallet/orange-money/send` | user | Always 503 `PROVIDER_NOT_CONFIGURED` until a real provider with merchant credentials exists. `sent:false`, `deducted:false`. |
@@ -88,8 +105,10 @@ and moves no additional money.
 | Method | Path | Auth | Notes |
 |---|---|---|---|
 | GET | `/api/loans/quote?amount=&termMonths=` | user | Principal, fee %, fee, total repayable, monthly repayment, `feeCollectionStatus:"NOT_COLLECTED"`. |
-| POST | `/api/loans/apply` | user | `{amount, termMonths (1–60), purpose}` → `PENDING_REVIEW` with fee snapshot. No fee collected, no funds disbursed. |
-| GET | `/api/loans/applications` | user | Own applications (+ loan once disbursed). |
+| POST | `/api/loans/apply` | user | `{amount, termMonths (1–60), purpose}` → `PENDING_APPROVAL` with fee snapshot. No fee collected, no funds disbursed. |
+| GET | `/api/loans/applications` | user | Own applications with canonical workflow status (+ loan once disbursed, + transaction references). |
+| POST | `/api/loans/applications/:id/transaction-reference` | user | `{transactionId, amount, destinationNumber?, purpose?, transactionDate?}`. Format-validated (6–64 letters/digits/hyphens incl. a digit), globally unique (409 `DUPLICATE_TRANSACTION_ID`). Saved with user/amount/date/status: `SIMULATED` for demo destination `0000000000` (default), else `PENDING_REVIEW`. Never collects a fee or changes loan status. |
+| POST / GET | `/api/transaction-references` | user | Same submission (optional `loanApplicationId`) / own submissions. |
 | POST | `/api/loans/applications/:id/pay-fee` | user | **403 `FEE_COLLECTION_NOT_AUTHORISED`**. Records `NOT_COLLECTED`, deducts nothing, returns current balance. |
 | GET | `/api/loans`, `/api/loans/:id` | user | Own disbursed loans + repayments. |
 | POST | `/api/loans/:id/repay` | user | `{amount, pin?, idempotencyKey?}` atomic conditional debit from wallet; loan becomes `PAID` at zero outstanding. |
@@ -120,28 +139,44 @@ rows. Every money-affecting admin action is audit-logged.
 | Method | Path | Roles | Notes |
 |---|---|---|---|
 | POST | `/api/admin/auth/login` | – | `{email, password}` → admin token. 503 if no admin configured. |
-| GET | `/api/admin/stats` | any admin | Real database counts/totals incl. pending deposits/withdrawals and full config. |
+| GET | `/api/admin/stats` | any admin | Real database counts/totals incl. loan workflow counts, pending transaction references, computed funding position and full config. |
 | GET | `/api/admin/users?q=` | any admin | Search name/phone/email; verification status + balance. |
+| GET | `/api/admin/wallets?q=` | any admin | Per-user balance, total received, pending disbursements, withdrawal history. |
+| GET | `/api/admin/export/:dataset?q=&status=&from=&to=` | any admin (audit-logs: SUPER_ADMIN) | CSV download: `loan-applications`, `transaction-references`, `wallets`, `withdrawals`, `deposits`, `funding`, `transactions`, `audit-logs`. Every export is audit-logged. |
 | POST | `/api/admin/users/:id/suspend` · `/activate` | SUPER_ADMIN, MODERATOR | Suspend also revokes sessions. |
-| GET | `/api/admin/deposits?status=` | any admin | Deposit requests with user, claimed external reference, destination/test flag. |
+| GET | `/api/admin/deposits?q=&status=&from=&to=` | any admin | Search/filter deposit requests with user, claimed external reference, destination/test flag. |
 | POST | `/api/admin/deposits/:id/verify` | SUPER_ADMIN, FINANCE_ADMIN | `{confirmReceived:true, externalReference?, note?}`. Credits atomically + idempotently (repeat verify returns `duplicate:true`, no second credit). Only from `PENDING_VERIFICATION`. |
 | POST | `/api/admin/deposits/:id/reject` | SUPER_ADMIN, FINANCE_ADMIN | `{reason}`. No credit. |
-| GET | `/api/admin/withdrawals?status=` | any admin | Withdrawal requests with payout number. |
-| POST | `/api/admin/withdrawals/:id/process` | SUPER_ADMIN, FINANCE_ADMIN | `{confirmPaid:true, externalReference}`. Atomic conditional deduction (422 + still pending if balance no longer covers it); repeat process returns `duplicate:true`, no second deduction. |
-| POST | `/api/admin/withdrawals/:id/reject` | SUPER_ADMIN, FINANCE_ADMIN | `{reason}`. No deduction. |
-| GET | `/api/admin/loan-applications?status=` | any admin | With applicant summary. |
-| POST | `/api/admin/loan-applications/:id/review` | SUPER_ADMIN, FINANCE_ADMIN | `{decision: APPROVED\|REJECTED, note?}`. Approval sets `PENDING_DISBURSEMENT` and credits **nothing**; fee stays `NOT_COLLECTED`. |
-| POST | `/api/admin/loan-applications/:id/disburse` | SUPER_ADMIN, FINANCE_ADMIN | `{confirmDisbursed:true, externalPaymentReference}`. Creates the loan and credits the principal atomically/idempotently. |
+| GET | `/api/admin/withdrawals?q=&status=&from=&to=` | any admin | Search/filter withdrawal requests (`PENDING`/`PROCESSING`/`COMPLETED`/`FAILED`/`REJECTED`) with payout number. |
+| POST | `/api/admin/withdrawals/:id/start-processing` | SUPER_ADMIN, FINANCE_ADMIN | `PENDING` → `PROCESSING`: atomic conditional deduction (422 + still pending if balance no longer covers it). Repeat returns `duplicate:true`, no second deduction. |
+| POST | `/api/admin/withdrawals/:id/complete` | SUPER_ADMIN, FINANCE_ADMIN | `{confirmationReference}` (or `externalReference`) **required** — no confirmation reference, no `COMPLETED`. From `PROCESSING` no further deduction. |
+| POST | `/api/admin/withdrawals/:id/process` | SUPER_ADMIN, FINANCE_ADMIN | Legacy one-step: `{confirmPaid:true, externalReference}` deducts (if still pending) and completes; with no confirmation it starts processing. |
+| POST | `/api/admin/withdrawals/:id/fail` | SUPER_ADMIN, FINANCE_ADMIN | `{reason}` required. A deducted (`PROCESSING`) withdrawal is refunded exactly once (`WITHDRAWAL_REFUND` ledger entry); a pending one refunds P0. |
+| POST | `/api/admin/withdrawals/:id/reject` | SUPER_ADMIN, FINANCE_ADMIN | `{reason}`. Pending only — a deducted withdrawal must be failed to refund. |
+| GET | `/api/admin/loan-applications?q=&status=&from=&to=` | any admin | Search name/phone/email/purpose/ID/reference; filter by canonical workflow status. With applicant + transaction references. |
+| POST | `/api/admin/loan-applications/:id/approve` | SUPER_ADMIN, FINANCE_ADMIN | `{note?}` → `APPROVED_NOT_DISBURSED`: reserves company capital (422 `INSUFFICIENT_COMPANY_FUNDS` if unavailable, approval rolled back) and credits **nothing**; fee stays `NOT_COLLECTED`. |
+| POST | `/api/admin/loan-applications/:id/reject` · `/hold` | SUPER_ADMIN, FINANCE_ADMIN | `{reason}` **required** → `REJECTED` / `ON_HOLD`; holding/rejecting an approved loan releases its reservation. Customer is notified with the reason. |
+| POST | `/api/admin/loan-applications/:id/resume` | SUPER_ADMIN, FINANCE_ADMIN | `ON_HOLD` → `PENDING_APPROVAL`. |
+| POST | `/api/admin/loan-applications/:id/status` | SUPER_ADMIN, FINANCE_ADMIN | `{status, reason?}` generic transition (`DISBURSED` refused here — use `/disburse`). Invalid/unauthorised transitions are blocked (403/422). |
+| POST | `/api/admin/loan-applications/:id/review` | SUPER_ADMIN, FINANCE_ADMIN | Legacy: `{decision: APPROVED\|REJECTED\|ON_HOLD\|PENDING_APPROVAL, reason?, note?}`. |
+| POST | `/api/admin/loan-applications/:id/disburse` | SUPER_ADMIN, FINANCE_ADMIN | `{confirmDisbursed:true, amount?, externalPaymentReference?, disbursementReference?}`. Only from `APPROVED_NOT_DISBURSED`; amount must equal principal. Unique disbursement reference (generated if not supplied), single atomic wallet credit, admin/date/amount recorded; repeats return `duplicate:true` with the original reference and no second credit. |
+| GET | `/api/admin/transaction-references?q=&status=&from=&to=` | any admin | Review submitted transaction IDs (user, amount, destination, simulated flag, date, status). |
+| POST | `/api/admin/transaction-references/:id/review` | SUPER_ADMIN, FINANCE_ADMIN | `{decision: VERIFIED\|REJECTED, reason?}`. `SIMULATED`/demo references can **never** be verified (422 `DEMO_REFERENCE_CANNOT_BE_VERIFIED`); rejection requires a reason. Review credits nothing. |
+| GET | `/api/admin/funding` | any admin | Computed position: initial capital (admin-entered, unverified, default P0), capital added, funding withdrawals, total/available/allocated/approved/disbursed/outstanding/repayments/pending/reserves + entries. |
+| POST | `/api/admin/funding/initial-capital` | SUPER_ADMIN, FINANCE_ADMIN | `{amount, note?}` sets admin-entered initial capital (supports > P1,000,000; always recorded unverified). |
+| POST | `/api/admin/funding/add-capital` | SUPER_ADMIN, FINANCE_ADMIN | `{amount, reference?, note?}` records a capital-added entry. |
+| POST | `/api/admin/funding/withdraw` | SUPER_ADMIN, FINANCE_ADMIN | `{amount, reason, reference?}` funding withdrawal record; 422 if it exceeds available capital. |
+| PUT | `/api/admin/funding/reserves` | SUPER_ADMIN, FINANCE_ADMIN | `{reserveBwp, note?}` reserves held back from available capital. |
 | GET | `/api/admin/config` | any admin | Fee %, min withdrawal, promo state, receiving number + test flag, licensing status. |
 | PUT | `/api/admin/config/loan-fee` | SUPER_ADMIN, FINANCE_ADMIN | `{loanFeePercent: 0–100}`. New applications only; display/calculation only, collection stays disabled. |
-| PUT | `/api/admin/config/wallet` | SUPER_ADMIN, FINANCE_ADMIN | `{minWithdrawalBwp}` (≥ P200; the floor cannot be lowered). |
+| PUT | `/api/admin/config/wallet` | SUPER_ADMIN, FINANCE_ADMIN | `{minWithdrawalBwp?, maxWithdrawalBwp?}` (min ≥ P200, floor cannot be lowered; max `null`/`0` = no maximum, otherwise ≥ min). |
 | PUT | `/api/admin/config/promo` | SUPER_ADMIN, FINANCE_ADMIN | `{enabled?, funded?, amountBwp?}`. Joining reward pays new registrations only when enabled **and** funded. |
 | PUT | `/api/admin/config/orange-money-receiving` | SUPER_ADMIN, FINANCE_ADMIN | `{number}` real receiving number, or `00000000` to restore the flagged test destination. |
-| GET | `/api/admin/transactions?type=` | any admin | Completed ledger entries with categories/references. |
+| GET | `/api/admin/transactions?q=&type=&status=&from=&to=` | any admin | Search/filter ledger entries with categories/references. |
 | POST | `/api/admin/admins` | SUPER_ADMIN | `{email, fullName, password (≥10), role}`. |
 | GET | `/api/admin/support/conversations` | any admin | |
 | POST | `/api/admin/support/conversations/:id/messages` · `/close` | any admin | |
-| GET | `/api/admin/audit-logs` | SUPER_ADMIN | Latest 200. |
+| GET | `/api/admin/audit-logs?q=&action=&from=&to=` | SUPER_ADMIN | Search/filter audit log. Every sensitive action (loan transitions, disbursement, withdrawal lifecycle, funding, config, tx-reference review, CSV export, suspend/activate, admin creation) is audit-logged, and users are notified of every loan/withdrawal event. |
 
 ## Local development, migrations, testing
 
@@ -183,8 +218,14 @@ First-run checklist after deploy:
    it is genuinely funded.
 5. Register a test user, submit a deposit, verify it as admin, and
    confirm the balance changes only at verification. Request a
-   withdrawal of at least P200 and confirm the balance changes only at
-   processing.
+   withdrawal of at least P200 and confirm the balance changes only
+   when processing starts, completion needs a confirmation reference,
+   and failing a processing withdrawal refunds it.
+6. Set initial company capital (`POST /api/admin/funding/initial-capital`,
+   admin-entered/unverified) before approving loans — approval reserves
+   capital and is blocked with `INSUFFICIENT_COMPANY_FUNDS` otherwise.
+   Confirm approval credits nothing and only confirmed disbursement
+   credits the wallet, once, with a unique disbursement reference.
 
 ## Legal / licensing disclosure
 

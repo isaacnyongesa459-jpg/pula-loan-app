@@ -8,6 +8,13 @@
 //    stays NOT_COLLECTED, and collection is not authorised;
 //  - the P100 joining reward is paid only when PromoConfig is both
 //    enabled and flagged funded (both default false).
+// Loan workflow: PENDING_APPROVAL -> APPROVED_NOT_DISBURSED (approval
+// reserves company capital, credits NO wallet) -> DISBURSED (admin
+// confirmation, unique disbursement reference, single atomic credit);
+// REJECTED / ON_HOLD require a reason. Withdrawals: PENDING ->
+// PROCESSING (deducted) -> COMPLETED (confirmation reference) or
+// FAILED (refunded once). Company funding is admin-entered (default
+// P0, unverified placeholder) in CompanyFunding + FundingEntry.
 // verificationStatus defaults to UNVERIFIED and nothing in this codebase
 // may mark a person or account verified without a real verification
 // process. Licensing status is not verified; see README legal disclosure.
@@ -33,9 +40,18 @@ enum VerificationStatus {
 }
 
 enum LoanApplicationStatus {
+  // Canonical workflow: PENDING_APPROVAL -> APPROVED_NOT_DISBURSED
+  // (capital reserved, no wallet credit) -> DISBURSED (single atomic
+  // credit), or REJECTED / ON_HOLD (reason required).
+  PENDING_APPROVAL
+  APPROVED_NOT_DISBURSED
+  DISBURSED
+  REJECTED
+  ON_HOLD
+  // Legacy values kept so existing rows remain valid; routes normalise
+  // PENDING_REVIEW -> PENDING_APPROVAL and APPROVED -> APPROVED_NOT_DISBURSED.
   PENDING_REVIEW
   APPROVED
-  REJECTED
   CANCELLED
 }
 
@@ -49,6 +65,7 @@ enum TransactionType {
   JOINING_REWARD
   DEPOSIT
   WITHDRAWAL
+  WITHDRAWAL_REFUND // refund of a deducted withdrawal that FAILED
   TRANSFER_OUT
   TRANSFER_IN
   ORANGE_MONEY_SEND
@@ -64,6 +81,7 @@ enum TransactionType {
 enum TransactionStatus {
   PENDING_VERIFICATION
   PENDING_PROCESSING
+  PROCESSING // withdrawal deducted, awaiting provider/admin confirmation
   VERIFIED
   COMPLETED
   REJECTED
@@ -78,10 +96,30 @@ enum PaymentRequestKind {
 
 enum PaymentRequestStatus {
   PENDING_VERIFICATION // deposit: awaiting admin verification, not credited
-  PENDING_PROCESSING // withdrawal: awaiting admin processing, not deducted
+  // Withdrawal lifecycle: PENDING (nothing deducted) -> PROCESSING
+  // (admin deducted atomically) -> COMPLETED (confirmation reference
+  // required) or FAILED (reason required, deducted amount refunded).
+  PENDING
+  PROCESSING
+  FAILED
+  PENDING_PROCESSING // legacy alias of PENDING for existing rows
   VERIFIED // deposit verified and credited
-  COMPLETED // withdrawal processed and deducted
+  COMPLETED // withdrawal confirmed complete
   REJECTED // rejected by admin; no credit / no deduction
+}
+
+enum TransactionReferenceStatus {
+  PENDING_REVIEW // real destination: awaiting admin check, nothing verified
+  SIMULATED // demo destination 0000000000 / test 00000000: not a real payment
+  VERIFIED // admin checked a real reference (never for the demo destination)
+  REJECTED
+}
+
+enum FundingEntryKind {
+  INITIAL_CAPITAL_SET // admin-entered base capital (unverified placeholder)
+  CAPITAL_ADDED
+  FUNDING_WITHDRAWAL
+  RESERVE_SET
 }
 
 enum AdminRole {
@@ -132,6 +170,7 @@ model User {
   rewards          Reward[]
   savingsAccounts  SavingsAccount[]
   savingsGoals     SavingsGoal[]
+  transactionReferenceSubmissions TransactionReferenceSubmission[]
 
   @@index([status])
 }
@@ -222,12 +261,20 @@ model LoanApplication {
   termMonths      Int
   monthlyRepaymentBwp Decimal           @db.Decimal(14, 2)
   purpose         String
-  status          LoanApplicationStatus @default(PENDING_REVIEW)
+  status          LoanApplicationStatus @default(PENDING_APPROVAL)
+  statusReason    String? // required reason for REJECTED / ON_HOLD
+  approvedByAdminId String?
+  approvedAt      DateTime? // approval reserves capital; it credits nothing
+  reservedBwp     Decimal? @db.Decimal(18, 2) // capital reserved at approval
   // Approval is a decision only. Funds move only when an admin confirms
   // actual disbursement with an external payment reference.
   disbursementStatus String             @default("NOT_DISBURSED") // NOT_DISBURSED | PENDING_DISBURSEMENT | DISBURSED
-  disbursementReference String?
+  disbursementReference String? @unique // idempotent: one disbursement, one reference
+  externalPaymentReference String? // provider/admin reference, if any
+  disbursedByAdminId String?
+  disbursedAmountBwp Decimal? @db.Decimal(18, 2)
   disbursedAt     DateTime?
+  transactionReferences TransactionReferenceSubmission[]
   reviewNote      String?
   reviewedByAdminId String?
   reviewedAt      DateTime?
@@ -331,6 +378,16 @@ model PaymentRequest {
   reviewedByAdminId String?
   reviewedAt       DateTime?
   rejectionReason  String?
+  // Withdrawal lifecycle audit: deduction happens at PROCESSING,
+  // completion needs a confirmation reference, failure refunds once.
+  processedByAdminId String?
+  deductedAt       DateTime?
+  confirmationReference String? // provider/admin confirmation for COMPLETED
+  completedAt      DateTime?
+  failedAt         DateTime?
+  failureReason    String?
+  refundedAt       DateTime?
+  refundAmountBwp  Decimal? @db.Decimal(14, 2)
   transactionId    String? // ledger entry created on verify/process
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
@@ -463,6 +520,72 @@ model AuditLog {
 
   @@index([actorId, createdAt])
   @@index([action, createdAt])
+}
+
+
+// A user-submitted external transaction reference (e.g. Orange Money
+// transaction ID). transactionId is globally unique so the same ID can
+// never be submitted twice. Submissions against the simulated demo
+// destination 0000000000 (or legacy test number 00000000) are stored as
+// SIMULATED, are never verified as real payments, collect no fee, and
+// neither approve nor disburse a loan.
+model TransactionReferenceSubmission {
+  id               String   @id @default(cuid())
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loanApplicationId String?
+  loanApplication  LoanApplication? @relation(fields: [loanApplicationId], references: [id], onDelete: SetNull)
+  transactionId    String   @unique // normalised upper-case; duplicate prevention
+  amountBwp        Decimal  @db.Decimal(18, 2)
+  destinationNumber String // number the user says they paid
+  isDemoDestination Boolean @default(false)
+  simulated        Boolean  @default(false)
+  purpose          String   @default("LOAN_APPLICATION")
+  status           TransactionReferenceStatus @default(PENDING_REVIEW)
+  transactionDate  DateTime? // date the user says the payment was made
+  submittedAt      DateTime @default(now())
+  reviewedByAdminId String?
+  reviewedAt       DateTime?
+  reviewNote       String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([userId, submittedAt])
+  @@index([status, submittedAt])
+  @@index([loanApplicationId])
+}
+
+// Company funding position. Initial capital is admin-entered, defaults
+// to P0, and is an unverified placeholder until separately evidenced;
+// Decimal(18,2) supports capital well above P1,000,000. Available /
+// allocated / approved / disbursed / outstanding / repayments /
+// pending are computed from applications, loans and entries (lib
+// computeFunding): approval reserves, disbursement reduces available.
+model CompanyFunding {
+  id                  String   @id @default("company")
+  initialCapitalBwp   Decimal  @default(0) @db.Decimal(18, 2)
+  initialCapitalVerified Boolean @default(false) // never auto-verified
+  initialCapitalSetBy String?
+  initialCapitalSetAt DateTime?
+  reserveBwp          Decimal  @default(0) @db.Decimal(18, 2) // admin-set reserves held back from lending
+  updatedBy           String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+// Immutable funding ledger: capital added, funding withdrawals, and
+// records of initial-capital / reserve changes. CAPITAL_ADDED and
+// FUNDING_WITHDRAWAL entries feed the computed funding position.
+model FundingEntry {
+  id          String           @id @default(cuid())
+  kind        FundingEntryKind
+  amountBwp   Decimal          @db.Decimal(18, 2) // signed for withdrawals (negative)
+  reference   String           @unique
+  note        String?
+  adminId     String
+  createdAt   DateTime         @default(now())
+
+  @@index([kind, createdAt])
 }
 
 model AppConfig {

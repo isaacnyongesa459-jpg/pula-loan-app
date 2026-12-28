@@ -14,9 +14,10 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const COMPANY={brand:'Zaka',operator:'Zaka (operated by Zaka Company Limited)',jurisdiction:'Republic of Botswana',email:'zakapulacompany2345@go.ke',tagline:'Your Money. Your Opportunities.'};
 const emailLink=()=>`<a href="mailto:${COMPANY.email}">${COMPANY.email}</a>`;
 const companyLine=()=>`Zaka (operated by Zaka Company Limited) · Republic of Botswana · ${emailLink()}`;
-let view = 'welcome', showBalance = true, txFilter = 'All', transferDraft = {},
+let view = 'splash', showBalance = true, txFilter = 'All', transferDraft = {},
     loanStep = 1, loanData = {}, currentLoanId = null, depositDraft = null,
-    withdrawDraft = null, legalDoc = 'terms', pendingIntent = null;
+    withdrawDraft = null, legalDoc = 'terms', pendingIntent = null,
+    deferredInstallPrompt = null, installDismissed = false, splashTimer = null;
 
 function defaults(){return {id:null,user:null,pin:null,password:null,locked:false,suspended:false,
  wallet:0,loanBalance:0,savings:0,transactions:[],loans:[],goals:[],accounts:[],
@@ -30,7 +31,7 @@ function normaliseState(x){
   out.config=Object.assign({},L.DEFAULT_CONFIG,(x&&x.config)||{});
   // Older config names carried over once; promotion stays off unless enabled.
   if(x&&x.config&&x.config.promoAmount==null&&x.config.welcomeBonus!=null)out.config.promoAmount=Number(x.config.welcomeBonus)||100;
-  if(!out.config.orangeReceivingNumber)out.config.orangeReceivingNumber='00000000';
+  if(!out.config.orangeReceivingNumber)out.config.orangeReceivingNumber=L.DEMO_PAYMENT_NUMBER;
   out.config.promoEnabled=out.config.promoEnabled===true;
   out.settings=Object.assign(d.settings,(x&&x.settings)||{});
   for(const k of['transactions','loans','goals','accounts','favourites','notifications','support','dataRequests'])
@@ -44,12 +45,18 @@ function normaliseState(x){
     else if(/disbursement/i.test(c))t.category='Loans';
     else if(/welcome|bonus/i.test(c))t.category='Joining Reward';
     if(/withdrawal completed/i.test(t.status||''))t.status='Completed';
-    if(t.status==='Pending')t.status='Pending Verification';});
+    if(t.status==='Pending')t.status='Pending Verification';
+    if(t.category==='Loans'&&/^(Submitted|Under Review|Approved)$/.test(t.status||''))
+      t.status=L.normalizeLoanStatus(t.status);});
   out.loans.forEach(l=>{
-    if(/payment completed/i.test(l.status||''))l.status='Under Review';
-    else if(l.status==='Pending')l.status='Submitted';
-    else l.status=String(l.status||'Submitted').replace(/\s*\(.*\)$/,'');
-    Object.keys(l).forEach(k=>{if(/paym/i.test(k))delete l[k];});});
+    // Legacy Submitted/Under Review -> Pending Approval;
+    // legacy Approved -> Approved – Not Disbursed (never auto-credited).
+    l.status=L.normalizeLoanStatus(l.status);
+    if(!Array.isArray(l.history)||!l.history.length)
+      l.history=[{from:null,to:l.status,status:l.status,reason:null,
+        note:'Application submitted',actor:null,at:l.date||new Date().toISOString(),
+        date:l.date||new Date().toISOString()}];
+    if(l.paymentSubmission&&typeof l.paymentSubmission!=='object')delete l.paymentSubmission;});
   return out;
 }
 /* Multi-account store: several people can register separate accounts on
@@ -113,7 +120,22 @@ function isLoggedIn(){return !!(DB.session&&activeAccount()&&!DB.session.locked)
 function toast(m){$('#toastRoot').innerHTML=`<div class="toast">${esc(m)}</div>`;setTimeout(()=>$('#toastRoot').innerHTML='',3800);}
 function modal(html){$('#modalRoot').innerHTML=`<div class="modal-back" data-action="modal-back"><div class="modal" role="dialog" aria-modal="true">${html}<button class="btn secondary" data-action="close-modal">Close</button></div></div>`;}
 function closeModal(){$('#modalRoot').innerHTML='';}
-function notify(title,body){S.notifications.unshift({id:L.reference('ZK-N'),title,body,read:false,date:new Date().toISOString()});}
+function notify(title,body,type,reference){S.notifications.unshift({id:L.reference('ZK-N'),title,body,type:type||'info',reference:reference||null,read:false,date:new Date().toISOString()});}
+function notifyEvent(event,details){const n=L.notificationFor(event,details||{});
+  S.notifications.unshift({id:L.reference('ZK-N'),...n});return n;}
+/* Honest screenshot limitation: a web/PWA build cannot block screenshots
+   or screen recording. Only a native build (e.g. Capacitor + Android
+   FLAG_SECURE) can — see docs/CAPACITOR.md. Shown on sensitive screens. */
+function privacyNotice(){return `<div class="notice privacy-note"><strong>Privacy:</strong> this web app cannot block screenshots or screen recording. Never share screenshots showing your balance, PIN, references or transaction IDs. Screenshot blocking is only possible in a native app build.</div>`;}
+function installCard(){if(!deferredInstallPrompt||installDismissed)return '';
+  return `<div class="card install-card"><h3>Install Zaka</h3>
+  <p class="muted">Add Zaka to your home screen for a full-screen app experience. Installing does not change your account or balances.</p>
+  <div class="row"><button class="btn" data-action="install-app">Install app</button>
+  <button class="btn secondary" data-action="dismiss-install">Not now</button></div></div>`;}
+function passwordField(label,name,attrs='',hint=''){
+  return `<label>${label}${hint?`<span class="hint">${hint}</span>`:''}
+  <span class="password-field"><input name="${name}" type="password" data-sensitive="1" ${attrs}>
+  <button type="button" class="password-toggle" data-action="toggle-password" data-target="${name}" aria-label="Show or hide ${esc(label)}" aria-pressed="false">Show</button></span></label>`;}
 function addTx(type,category,amount,status,desc,idempotencyKey){
   if(idempotencyKey){const old=S.transactions.find(t=>t.idempotencyKey===idempotencyKey);if(old)return old;}
   const t={id:L.reference('ZK'),type,category,amount:Number(amount)||0,
@@ -125,16 +147,16 @@ function walletAdapter(){return {get balance(){return S.wallet;},set balance(v){
 function registeredOrange(){const a=S.accounts.find(x=>x.primary)||S.accounts[0];
   if(a)return{number:a.number,holder:a.holder||S.user?.name||''};
   return S.user?.orangeNumber?{number:S.user.orangeNumber,holder:S.user.orangeHolder||S.user.name}:null;}
-function receivingNumber(){return String(S.config.orangeReceivingNumber||'00000000');}
+function receivingNumber(){return String(S.config.orangeReceivingNumber||L.DEMO_PAYMENT_NUMBER);}
 function receivingWarning(){
   const n=receivingNumber();
-  if(L.isTestDestination(n))return `<div class="notice"><strong>Test destination:</strong> <strong>${esc(n)}</strong> is a test destination, not an active Orange Money account. <strong>Do not send real money to this test number.</strong> No payment sent to it can be received or verified. Deposits can only be credited after a real receiving number is configured and your payment is verified.</div>`;
+  if(L.isTestDestination(n))return `<div class="notice"><strong>Simulated / test destination:</strong> <strong>${esc(n)}</strong> is a demo number, not an active Orange Money account. <strong>Do not send real money to this test number.</strong> No payment sent to it can be received or verified. Deposits can only be credited after a real receiving number is configured and your payment is verified.</div>`;
   return `<div class="info">Orange Money is a third-party payment service; Zaka does not claim an official partnership or affiliation with Orange Money. Send only to the Zaka receiving number shown here (the receiving account is operated for Zaka, not by Orange Money): <strong>${esc(n)}</strong>. Always check the number and use your unique reference. Your balance is credited only after your payment is verified — never on submission alone.</div>`;}
 async function hashSecret(secret,salt){const data=new TextEncoder().encode(salt+':'+secret);
   const buf=await crypto.subtle.digest('SHA-256',data);
   return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');}
 function initials(n){return String(n||'Z').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()||'Z';}
-function statusPill(s){const c=/^approved$|verified|completed|credited|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
+function statusPill(s){const c=/disbursed|approved|verified|completed|credited|repaid|active/i.test(s)?'ok':/reject|fail|suspend/i.test(s)?'bad':/pending|review|submitted|on hold|processing/i.test(s)?'warn':'';return `<span class="pill ${c}">${esc(s)}</span>`;}
 function logo(){return `<div class="logo"><div class="logo-mark">Z</div><div><strong>Zaka</strong><div class="muted small">Your Money. Your Opportunities.</div></div></div>`;}
 /* Real Botswana photographs (Wikimedia Commons, credits in IMAGE-CREDITS.md).
    Local WebP first; if a binary asset is missing on the host, fall back to the
@@ -170,26 +192,49 @@ function pendingModal(title,ref,amount,extra){
   <p class="muted">${esc(extra&&extra.body||'Your request has been recorded. No money has moved and your balance has not changed. It will only take effect after verification.')}</p>
   <button class="btn" data-action="nav" data-view="transactions">View transaction history</button>`);}
 
-const NAV=[['home','⌂','Home'],['loans','▣','Loans'],['wallet','◉','Wallet'],['transactions','🧾','Transactions'],['profile','👤','Profile']];
+const NAV=[['home','⌂','Home'],['loanApply','＋','Apply'],['loans','▣','My Loans'],['wallet','◉','Wallet'],['profile','👤','Profile']];
+const NAV_ACTIVE={home:'home',loanApply:'loanApply',loanFee:'loanApply',loanPayment:'loanApply',
+  loans:'loans',loanStatus:'loans',wallet:'wallet',deposit:'wallet',withdraw:'wallet',
+  transactions:'wallet',profile:'profile'};
 function renderNav(){
   const nav=$('#bottomNav');
-  const show=isLoggedIn()&&!['welcome','register','login','forgot','legal'].includes(view);
+  const show=isLoggedIn()&&!['splash','welcome','register','login','forgot','legal'].includes(view);
   nav.hidden=!show;
-  nav.innerHTML=NAV.map(([v,ic,label])=>`<button class="${view===v?'active':''}" data-action="nav" data-view="${v}" aria-label="${label}"${view===v?' aria-current="page"':''}><span aria-hidden="true">${ic}</span>${label}</button>`).join('');
+  const active=NAV_ACTIVE[view]||view;
+  const unread=isLoggedIn()?L.unreadNotificationCount(S.notifications):0;
+  nav.innerHTML=NAV.map(([v,ic,label])=>`<button class="${active===v?'active':''}" data-action="nav" data-view="${v}" aria-label="${label}${v==='profile'&&unread?`, ${unread} unread notifications`:''}"${active===v?' aria-current="page"':''}><span aria-hidden="true">${ic}</span>${label}${v==='profile'&&unread?`<span class="nav-badge" aria-hidden="true">${unread}</span>`:''}</button>`).join('');
 }
 function go(v){view=v;render();window.scrollTo(0,0);}
 function render(){reload();renderNav();const app=$('#app');
-  const views={welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,legal:vLegal,
+  const views={splash:vSplash,welcome:vWelcome,register:vRegister,login:vLogin,forgot:vForgot,legal:vLegal,
     home:vHome,transfer:vTransfer,loans:vLoans,loanApply:vLoanApply,loanFee:vLoanFee,
-    loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,
+    loanPayment:vLoanPayment,loanStatus:vLoanStatus,investments:vInvest,rewards:vRewards,profile:vProfile,
     accounts:vAccounts,transactions:vTx,notifications:vNotifications,help:vHelp,
     settings:vSettings,wallet:vWallet,deposit:vDeposit,withdraw:vWithdraw,education:vEducation,about:vAbout};
-  const publicViews=['welcome','register','login','forgot','legal','education','about'];
+  const publicViews=['splash','welcome','register','login','forgot','legal','education','about'];
   if(DB.session&&DB.session.locked&&!publicViews.includes(view))view='login';
   if(!isLoggedIn()&&!publicViews.includes(view))view='welcome';
   app.className='wrap'+(['welcome','legal','education','about'].includes(view)?' wide':'');
   document.documentElement.dataset.theme=S.settings.theme==='dark'?'dark':'light';
   app.innerHTML=(views[view]||vWelcome)();bindForms();
+  if(view==='splash'&&!splashTimer){
+    const reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    splashTimer=setTimeout(()=>{splashTimer=null;
+      const wanted=new URLSearchParams(window.location.search).get('view');
+      if(isLoggedIn())go(['home','loanApply','loans','wallet','profile'].includes(wanted)?wanted:'home');
+      else go('welcome');},reduced?400:1600);
+  }
+}
+
+/* ---------- Splash ---------- */
+function vSplash(){
+  return `<section class="splash" aria-label="Zaka">
+  <div class="splash-mark">Z</div>
+  <h1>Zaka</h1>
+  <p class="splash-tagline">Financial Opportunities Made Accessible.</p>
+  <p class="muted">Your Money. Your Opportunities.</p>
+  <div class="flag-stripe" aria-hidden="true"></div>
+  <p class="muted small">Republic of Botswana · Botswana Pula (BWP)</p></section>`;
 }
 
 /* ---------- Legal ---------- */
@@ -212,7 +257,7 @@ const LEGAL={
  loan:{title:'Loan Agreement',body:`
   <p>This is the standard form of loan agreement for Zaka loans. Your individual agreement is confirmed with your approved amount and repayment period before any disbursement.</p>
   <h2>1. Parties</h2><p>Lender/operator: <strong>Zaka (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Borrower: the registered account holder. The lender's licensing status has <strong>not been independently verified</strong> and no licence details are stated here.</p>
-  <h2>2. Application and decision</h2><p>Applications move through Submitted, Under Review, and then Approved or Rejected. Approval is never guaranteed and no disbursement is made by the app automatically.</p>
+  <h2>2. Application and decision</h2><p>Applications move through Pending Approval, then Approved – Not Disbursed, then Disbursed — or Rejected, or On Hold while more information is required. Approval is never guaranteed, approval alone does not credit your wallet, and no disbursement is made by the app automatically.</p>
   <h2>3. Fee</h2><p>A loan fee of <strong>20%</strong> of the requested amount is shown transparently before you submit (the percentage is admin-configurable and the amount shown on your application is the one that applies). <strong>The fee is not collected in this app. Fee collection is disabled pending authorisation</strong>, and you must not pay any fee to any number shown here until collection is authorised and verified through official channels.</p>
   <h2>4. Repayment</h2><p>You repay the agreed total over the period confirmed on approval. Repayment requests are recorded as Pending Verification and reduce your loan balance only after verification.</p>
   <h2>5. Default</h2><p>Late or missed repayments may affect future eligibility and may be pursued under the laws of the <strong>Republic of Botswana</strong>. No late-payment charge applies unless it is disclosed in this agreement and agreed before lending begins.</p>`},
@@ -222,15 +267,15 @@ const LEGAL={
   <h2>Deposits, transfers, bills and airtime</h2><p>No Zaka fee is charged in this app for deposit, transfer, bill or airtime requests. Your mobile money provider may charge its own fees under its terms.</p>
   <h2>Other charges</h2><p>None. Any new charge will be added to this page before it takes effect. Operator: <strong>Zaka (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  withdrawal:{title:'Withdrawal Policy',body:`
-  <h2>Minimum and balance</h2><p>The minimum withdrawal is <strong>P200.00</strong> (admin-configurable). You cannot request more than your available verified balance.</p>
+  <h2>Minimum, maximum and balance</h2><p>The minimum withdrawal is <strong>P200.00</strong> and the maximum is <strong>P50,000.00</strong> per request (both admin-configurable; the limits shown on the Withdraw screen are the ones that apply). You cannot request more than your available verified balance.</p>
   <h2>Destination</h2><p>Withdrawals can only be requested to the Orange Money number registered on your account.</p>
-  <h2>Processing</h2><p>A withdrawal request is recorded as <strong>Pending Processing</strong>. Your balance is not deducted and no money is sent at request time; funds are deducted only when the withdrawal is processed after verification. If your balance no longer covers the request at processing time, it cannot be completed and may be rejected.</p>
+  <h2>Processing</h2><p>A withdrawal request is recorded as <strong>Pending Processing</strong> (shown as Pending, then Processing, then Completed or Failed). Your balance is not deducted and no money is sent at request time; funds are deducted only when the withdrawal is processed after verification. If your balance no longer covers the request at processing time, it cannot be completed and may be rejected.</p>
   <h2>Rejection</h2><p>Rejected requests do not change your balance. The recorded status in your transaction history is the source of truth.</p>
   <p>Operator: <strong>Zaka (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  deposit:{title:'Deposit Policy',body:`
   <h2>How deposits work</h2><p>Submit a deposit request in the app to get a unique reference, then send to the Zaka Orange Money receiving number shown in the app, using that reference.</p>
   <h2>Verification</h2><p>Your request is recorded as <strong>Pending Verification</strong> and your balance is <strong>not credited</strong> on submission. The balance is credited only after your payment is verified against the reference. Unverified or unmatched payments are not credited.</p>
-  <h2>Test destination warning</h2><p>If the receiving number shown is <strong>00000000</strong>, it is a <strong>test destination</strong>, not an active Orange Money account. <strong>Do not send real money to this test number</strong> — it cannot be received or verified.</p>
+  <h2>Test destination warning</h2><p>If the receiving number shown is <strong>0000000000</strong>, it is a <strong>simulated/test destination</strong>, not an active Orange Money account. <strong>Do not send real money to this test number</strong> — it cannot be received or verified.</p>
   <h2>Joining reward</h2><p>A joining reward (currently P100.00 when offered) is credited only if the promotion is enabled by the administrator at registration. It is not guaranteed for every account.</p>
   <p>Operator: <strong>Zaka (operated by Zaka Company Limited)</strong>, Republic of Botswana. Contact: <a href="mailto:zakapulacompany2345@go.ke">zakapulacompany2345@go.ke</a>. Licensing status has not been independently verified; no licence details are stated here.</p>`},
  support:{title:'Customer Support Policy',body:`
@@ -266,14 +311,14 @@ function vWelcome(){
    ${isLoggedIn()?`<button class="btn secondary" data-action="nav" data-view="home">Continue as ${esc(S.user.name.split(' ')[0])}</button>`:''}</div>
    <p class="small">Different people can use Zaka on this device — log out, then the next person logs in or creates their own account.</p>
    <p class="small">New accounts start with a balance of P0.00.</p>
-  </div></section><div class="flag-stripe" aria-hidden="true"></div>
+  </div></section><div class="flag-stripe" aria-hidden="true"></div>${installCard()}
   <section class="section" id="how"><h2>How Zaka Works</h2><div class="cards3">
    <div class="feature"><div class="stepnum">1</div><h3>Create your account</h3><p class="muted">Register with your full name, phone, email, a password and PIN, and your Orange Money number. Your identity stays Unverified until verification is completed.</p></div>
    <div class="feature"><div class="stepnum">2</div><h3>Apply or transact</h3><p class="muted">Apply for a loan with the ${fee}% fee shown transparently before you submit, or request a deposit, transfer, bill payment or airtime purchase.</p></div>
    <div class="feature"><div class="stepnum">3</div><h3>Verification before money moves</h3><p class="muted">Requests stay Pending Verification or Pending Processing until they are checked. Your balance only changes after verification — never on a tap alone.</p></div>
   </div></section>
   <section class="section" id="services"><h2>Services</h2><div class="cards3">
-   ${[['▣','Loans','Apply in clear steps and track Submitted, Under Review, Approved or Rejected. The '+fee+'% fee is shown before you submit and is not collected in the app.'],
+   ${[['▣','Loans','Apply in clear steps and track Pending Approval, Approved – Not Disbursed, Disbursed, Rejected or On Hold. The '+fee+'% fee is shown before you submit and is not collected in the app.'],
       ['◉','Wallet & deposits','Deposit by Orange Money using your unique reference. Credited only after verification.'],
       ['⇄','Transfers','Send to an Orange Money number. Requests are verified before money moves.'],
       ['🧾','Bill payments','Request bill payments from your verified balance.'],
@@ -307,9 +352,8 @@ function vRegister(){const promo=S.config.promoEnabled;
   ${field('Full name','name','text','','required autocomplete="name" placeholder="Your full name"')}
   ${phoneField('Phone','phone','','required')}
   ${field('Email','email','email','','required autocomplete="email" placeholder="you@example.com"')}
-  <label>Password<span class="hint">At least 8 characters. Stored as a salted hash on this device; server authentication applies when deployed.</span>
-  <input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
-  <label>Confirm password<input name="password2" type="password" autocomplete="new-password" minlength="8" required></label>
+  ${passwordField('Password','password','autocomplete="new-password" minlength="8" required','At least 8 characters. Stored as a salted hash on this device; server authentication applies when deployed.')}
+  ${passwordField('Confirm password','password2','autocomplete="new-password" minlength="8" required')}
   <label>Create 4-digit PIN<span class="hint">Used to log in and confirm sensitive changes. Never share it.</span>
   <input name="pin" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
   <label>Confirm 4-digit PIN<input name="pin2" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required></label>
@@ -343,7 +387,7 @@ function vForgot(){return `${logo()}<h1>Forgot PIN</h1>
   <button class="btn secondary" data-action="nav" data-view="login">Back to login</button>`;}
 
 /* ---------- Home / wallet ---------- */
-function header(){const unread=S.notifications.filter(n=>!n.read).length;
+function header(){const unread=L.unreadNotificationCount(S.notifications);
   return `<div class="header">${logo()}<div class="row" style="flex:0 0 auto">
   <button class="iconbtn" data-action="nav" data-view="notifications" aria-label="Notifications">🔔${unread?`<span class="badge">${unread}</span>`:''}</button>
   <button class="avatar" data-action="nav" data-view="profile" aria-label="Profile">${esc(initials(S.user.name))}</button></div></div>`;}
@@ -366,6 +410,15 @@ function vHome(){const u=S.user,latest=S.loans[0];
   <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div>
   <div class="row"><button class="btn secondary" data-action="nav" data-view="wallet">Wallet Details</button><button class="btn secondary" data-action="nav" data-view="transfer">Send Money</button></div>
   <button class="btn ghost" data-action="nav" data-view="transactions">Transaction history</button></div>
+  <h2>Dashboard</h2><div class="dashboard-cards">
+  <button class="dash-card" data-action="nav" data-view="loanApply"><b>＋</b><strong>Apply for a loan</strong><span>Fee shown up front, not collected</span></button>
+  <button class="dash-card" data-action="${latest?'loan-status':'nav'}" ${latest?`data-id="${esc(latest.id)}"`:'data-view="loans"'}><b>▣</b><strong>Application status</strong><span>${latest?esc(latest.status):'No application yet'}</span></button>
+  <button class="dash-card" data-action="nav" data-view="wallet"><b>◉</b><strong>Wallet</strong><span>${showBalance&&!S.settings.hideBalance?L.formatBWP(S.wallet):'Balance hidden'}</span></button>
+  <button class="dash-card" data-action="nav" data-view="withdraw"><b>⇪</b><strong>Withdraw</strong><span>Min ${L.formatBWP(S.config.withdrawalMin)} · Max ${L.formatBWP(S.config.withdrawalMax)}</span></button>
+  <button class="dash-card" data-action="nav" data-view="loans"><b>↩</b><strong>Repayment</strong><span>${S.loanBalance>0?L.formatBWP(S.loanBalance)+' outstanding':'No outstanding loan'}</span></button>
+  <button class="dash-card" data-action="nav" data-view="transactions"><b>🧾</b><strong>Transactions</strong><span>History & references</span></button>
+  </div>
+  ${installCard()}
   <h2>Quick actions</h2><div class="grid4">
   ${[['orange','🟠','Orange Money'],['bills','🧾','Pay Bills'],['airtime','📱','Buy Airtime'],['accounts-nav','🏦','Financial Accounts']]
     .map(([a,i,t])=>`<button class="quick" data-action="${a}"><b>${i}</b>${t}</button>`).join('')}</div>
@@ -388,22 +441,38 @@ function vHome(){const u=S.user,latest=S.loans[0];
   ${S.transactions.slice(0,4).map(txRow).join('')||'<div class="empty"><span class="big">🧾</span>No transactions found</div>'}
   <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions</button></div>
   <p class="muted small" style="text-align:center">${companyLine()}<br>Licensing status has not been independently verified.</p>`;}
-function vWallet(){const b=L.walletBreakdown(S.transactions);const rows=[
-  ['Available verified balance',S.wallet],['Joining Reward (credited)',b.joiningReward],
+function vWallet(){const b=L.walletBreakdown(S.transactions);
+  const sum=L.walletSummary(S);
+  const withdrawals=S.transactions.filter(t=>t.category==='Withdrawals');
+  const rows=[
+  ['Available verified balance',S.wallet],
+  ['Total loan received (disbursed)',sum.totalLoanReceived],
+  ['Pending disbursements (approved, not yet paid out)',sum.pendingDisbursements],
+  ['Joining Reward (credited)',b.joiningReward],
   ['Deposits (verified)',b.deposits],['Withdrawals (completed)',b.withdrawals],
   ['Transfers (verified)',b.transfers],['Bills & airtime (verified)',b.bills+b.airtime],
   ['Pending Verification (not yet money moved)',b.pendingVerification],
   ['Pending Processing withdrawals (not yet deducted)',b.pendingProcessing]];
-  return `<h1>Wallet Details</h1>${photoCard('landscape','Your money, clearly tracked','Verified balance only — pending requests are shown separately.')}
+  return `<h1>Wallet</h1>${photoCard('landscape','Your money, clearly tracked','Verified balance only — pending requests are shown separately.')}
   <div class="card wallet"><span class="muted">Available verified balance</span><div class="balance">${L.formatBWP(S.wallet)}</div>
-  <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div></div>
-  <div class="card"><h2>Wallet breakdown</h2>
+  <div class="row"><button class="btn" data-action="add-money">Add Money</button><button class="btn secondary" data-action="nav" data-view="withdraw">Withdraw</button></div>
+  <p class="muted small">Withdrawal limits: minimum ${L.formatBWP(S.config.withdrawalMin)} · maximum ${L.formatBWP(S.config.withdrawalMax)} per request.</p></div>
+  ${privacyNotice()}
+  <div class="card"><h2>Wallet summary</h2>
   ${rows.map(([k,v])=>`<div class="listitem"><span>${k}</span><strong>${L.formatBWP(v)}</strong></div>`).join('')}
-  <p class="muted small">Pending amounts are requests only — they are not included in your balance until verified or processed.</p>
-  <button class="btn secondary" data-action="nav" data-view="transactions">Transaction history</button></div>`;}
+  <p class="muted small">Pending amounts are requests only — they are not included in your balance until verified, processed or disbursed. Approval alone never credits your wallet.</p></div>
+  <div class="card"><h2>Withdrawal history</h2>
+  ${withdrawals.length?withdrawals.map(t=>`<div class="listitem"><div><strong>${L.formatBWP(Math.abs(t.amount))}</strong>
+  <div class="muted small">Reference ${esc(t.id)} · ${new Date(t.date).toLocaleString()}<br>${esc(t.desc)}</div></div>
+  <span style="text-align:right">${statusPill(L.withdrawalDisplayStatus(t.status))}<br><span class="muted small">${esc(t.status)}</span></span></div>`).join('')
+  :'<p class="muted">No withdrawals yet.</p>'}
+  <button class="btn secondary" data-action="nav" data-view="withdraw">Request a withdrawal</button></div>
+  <div class="card"><h2>Transaction history</h2>
+  ${S.transactions.slice(0,8).map(txRow).join('')||'<div class="empty"><span class="big">🧾</span>No transactions found</div>'}
+  <button class="btn secondary" data-action="nav" data-view="transactions">View all transactions & references</button></div>`;}
 function vDeposit(){if(!depositDraft)depositDraft={reference:L.reference('ZK-DEP'),amount:''};
   const n=receivingNumber(),test=L.isTestDestination(n);
-  return `<h1>Add Money — Deposit</h1>
+  return `<h1>Add Money — Deposit</h1>${privacyNotice()}
   <div class="paybox"><div class="orange-brand"><div class="orange-mark">O</div>
   <div><strong>Orange Money deposit</strong><div class="muted small">Zaka receiving number · Orange Money is a third-party payment service; no official partnership or affiliation is claimed</div></div></div>
   <div class="recipient">${esc(n)}</div>
@@ -417,19 +486,19 @@ function vDeposit(){if(!depositDraft)depositDraft={reference:L.reference('ZK-DEP
   <p class="muted"><strong>How it works:</strong> submit this request to record it as <strong>Pending Verification</strong>. Your balance is <strong>not credited</strong> on submission — it is credited only after your payment is verified against the reference.${test?' Because the receiving number is currently a test destination, do not send any real money.':''}</p>
   <button class="btn" id="depositBtn">Submit deposit for verification</button></form>
   <button class="btn secondary" data-action="nav" data-view="wallet">Back to Wallet</button></div>`;}
-function vWithdraw(){const reg=registeredOrange(),min=S.config.withdrawalMin;
+function vWithdraw(){const reg=registeredOrange(),min=S.config.withdrawalMin,max=S.config.withdrawalMax;
   const pending=S.transactions.filter(t=>t.category==='Withdrawals'&&t.status==='Pending Processing')
     .reduce((a,t)=>a+Math.abs(t.amount),0);
-  return `<h1>Withdraw</h1><div class="card"><h2>Withdraw to Orange Money</h2>
+  return `<h1>Withdraw</h1>${privacyNotice()}<div class="card"><h2>Withdraw to Orange Money</h2>
   ${reg?`<div class="listitem"><span>Registered Orange Money number</span><strong>${esc(L.maskPhone(reg.number))}</strong></div>
   <div class="listitem"><span>Account holder</span><strong>${esc(reg.holder)}</strong></div>`
   :'<div class="notice">No registered Orange Money number yet. Add one in Financial Accounts first.</div>'}
   <div class="listitem"><span>Available verified balance</span><strong>${L.formatBWP(S.wallet)}</strong></div>
   ${pending?`<div class="listitem"><span>Already Pending Processing</span><strong>${L.formatBWP(pending)}</strong></div>`:''}
-  <p class="muted">Minimum withdrawal amount: <strong>${L.formatBWP(min)}</strong>. Only your registered Orange Money number can be selected.</p>
+  <p class="muted">Minimum withdrawal amount: <strong>${L.formatBWP(min)}</strong> · Maximum: <strong>${L.formatBWP(max)}</strong> per request. Only your registered Orange Money number can be selected.</p>
   <form id="withdrawForm"><label>Destination<select name="destination" ${reg?'':'disabled'}>
   <option value="registered">Orange Money · ${reg?esc(L.maskPhone(reg.number)):'none registered'}</option></select></label>
-  ${field('Withdrawal amount (P)','amount','number','','required min="'+min+'" step="0.01" inputmode="decimal"')}
+  ${field('Withdrawal amount (P)','amount','number','','required min="'+min+'" max="'+max+'" step="0.01" inputmode="decimal"')}
   <button class="btn" ${reg?'':'disabled'}>Review withdrawal request</button></form>
   <p class="muted">Submitting creates a <strong>Pending Processing</strong> request. No money is sent and your balance is <strong>not deducted</strong> at request time — funds are deducted only when the withdrawal is processed after verification. See the <a href="#" data-action="legal" data-doc="withdrawal">Withdrawal Policy</a>.</p>
   <button class="btn secondary" data-action="nav" data-view="accounts">Manage registered number</button></div>`;}
@@ -469,26 +538,47 @@ function reviewTransfer(d){transferDraft=d;
   <button class="btn" data-action="confirm-transfer">Submit transfer request</button>`);}
 
 /* ---------- Loans ---------- */
+function loanTrackerHtml(l){
+  const stages=L.loanTracker(l);
+  return `<ol class="tracker" aria-label="Application progress">${stages.map(st=>
+    `<li class="tracker-step ${st.state}"><span class="tracker-dot" aria-hidden="true">${st.state==='done'?'✓':st.state==='rejected'?'✕':st.state==='on-hold'?'!':'●'}</span><span>${esc(st.label)}</span></li>`).join('')}</ol>`;
+}
+function loanHistoryHtml(l){
+  const h=[...(l.history||[])].reverse();
+  if(!h.length)return '<p class="muted">No status history yet.</p>';
+  return h.map(e=>`<div class="listitem"><div><strong>${esc(e.to||e.status||'')}</strong>
+  ${e.note?`<div class="muted small">${esc(e.note)}</div>`:''}
+  ${e.reason?`<div class="small">Reason: ${esc(e.reason)}</div>`:''}</div>
+  <span class="muted small">${new Date(e.at||e.date).toLocaleString()}</span></div>`).join('');
+}
 function loanRow(l){const b=L.feeBreakdown(l.amount,l.feePercent);
-  return `<div class="listitem"><div><strong>${L.formatBWP(l.amount)}</strong> · ${esc(l.purpose||'General')}
+  return `<div class="loan-item"><div class="listitem"><div><strong>${L.formatBWP(l.amount)}</strong> · ${esc(l.purpose||'General')}
   <div class="muted small">${esc(l.id)} · ${new Date(l.date).toLocaleDateString()} · ${esc(l.period||'')} · fee ${b.feePercent}% (${L.formatBWP(b.fee)}, not collected)</div>
-  ${l.adminNote?`<div class="small">Note: ${esc(l.adminNote)}</div>`:''}</div>
+  ${l.adminNote?`<div class="small">Note: ${esc(l.adminNote)}</div>`:''}
+  ${l.paymentSubmission?`<div class="muted small">Payment transaction ${esc(l.paymentSubmission.transactionId)} · ${L.formatBWP(l.paymentSubmission.amount)} · ${esc(l.paymentSubmission.status)}</div>`
+    :l.status==='Pending Approval'?'<div class="small">Payment details not submitted yet.</div>':''}</div>
   <span style="text-align:right">${statusPill(l.status)}<br>
-  <button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(l.id)}">Status</button></span></div>`;}
+  <button class="btn smallbtn secondary" data-action="loan-status" data-id="${esc(l.id)}">Details</button></span></div>
+  ${loanTrackerHtml(l)}
+  <details class="loan-history"><summary>Status history</summary>${loanHistoryHtml(l)}</details>
+  ${l.status==='Pending Approval'&&!l.paymentSubmission?`<button class="btn secondary" data-action="loan-payment" data-id="${esc(l.id)}">Submit payment details</button>`:''}
+  </div>`;}
 function vLoans(){const prev=S.loans[0];
-  return `<h1>Loans</h1>${photoCard('farming','Finance your next season','Agriculture, business and education loans with fees shown up front.')}<p class="muted">Apply, then track your application through Submitted, Under Review, Approved or Rejected. Approval is never guaranteed.</p>
+  return `<h1>My Loans</h1>${photoCard('farming','Finance your next season','Agriculture, business and education loans with fees shown up front.')}<p class="muted">Apply, submit your payment transaction details, then track your application: Pending Approval → Approved – Not Disbursed → Disbursed (or Rejected / On Hold). Approval is never guaranteed and approval alone does not credit your wallet.</p>
   <p class="muted small">${companyLine()}</p>
   <div class="card wallet"><span class="muted">Outstanding loan balance</span><h1>${L.formatBWP(S.loanBalance)}</h1>
   <p>Fee: <strong>${S.config.feePercent}%</strong> of the requested amount, shown before you submit and <strong>not collected</strong> in the app.</p>
   <button class="btn" data-action="nav" data-view="loanApply">${prev?'Apply Again':'Apply for a Loan'}</button></div>
-  <div class="card"><h3>Your applications & repayment</h3>
-  ${S.loans.length?S.loans.map(loanRow).join(''):'<p class="muted">No loan applications yet.</p>'}
+  <div class="card"><h3>Your applications</h3>
+  ${S.loans.length?S.loans.map(loanRow).join(''):'<p class="muted">No loan applications yet.</p>'}</div>
+  <div class="card" id="repayment"><h3>Repayment</h3>
   ${S.loanBalance>0?`<form id="repayForm">${field('Repayment amount (P)','amount','number','','required min="1" step="0.01"')}
   <p class="muted small">Repayments are recorded as Pending Verification and reduce your loan balance only after verification.</p>
-  <button class="btn">Submit repayment for verification</button></form>`:''}</div>
+  <button class="btn">Submit repayment for verification</button></form>`
+  :'<p class="muted">No outstanding loan balance. Repayment becomes available after a loan is disbursed.</p>'}</div>
   <div class="card"><h3>Statuses explained</h3>
   <p>${L.LOAN_STATUSES.map(statusPill).join(' ')}</p>
-  <p class="muted small">Submitted means received. Under Review means being assessed. Approved/Rejected is the recorded decision — approval alone does not put money in your wallet. See the <a href="#" data-action="legal" data-doc="loan">Loan Agreement</a> and <a href="#" data-action="legal" data-doc="fees">Fees and Charges</a>.</p></div>`;}
+  <p class="muted small"><strong>Pending Approval</strong> means received and being assessed. <strong>Approved – Not Disbursed</strong> means approved but the money has not been paid into your wallet yet. <strong>Disbursed</strong> means credited to your wallet. <strong>On Hold</strong> means more information is required. See the <a href="#" data-action="legal" data-doc="loan">Loan Agreement</a> and <a href="#" data-action="legal" data-doc="fees">Fees and Charges</a>.</p></div>`;}
 const LOAN_STEPS=['Personal information','Omang information','Employment & income','Orange Money details','Loan amount & period','Review application','Submit application'];
 function loanField(label,name,type,val,hint,attrs){return `<label>${label}${hint?`<span class="hint">${hint}</span>`:''}<input name="${name}" type="${type||'text'}" value="${esc(val??'')}" ${attrs||''}></label>`;}
 function feeText(amount){const b=L.feeBreakdown(amount,S.config.feePercent);
@@ -538,58 +628,98 @@ function vLoanApply(){const pct=S.config.feePercent,d=loanData,u=S.user;
    Total requested loan: <strong>${L.formatBWP(b.amount)}</strong><br>
    <span class="small"><strong>The fee is not collected.</strong> Fee collection is disabled pending authorisation. See <a href="#" data-action="legal" data-doc="fees">Fees and Charges</a>.</span></div>`;}
   else body=`<h2>Submit application</h2>
-   <div class="info">Submitting records your application with status <strong>Submitted</strong> for review. It does not guarantee approval, no money is disbursed by submitting, and no fee is collected.</div>
-   <p class="muted">Next you will see your application summary, the fee that would apply, and how to track the decision.</p>`;
+   <div class="info">Submitting records your application with status <strong>Pending Approval</strong> for review. It does not guarantee approval, no money is disbursed by submitting, and no fee is collected.</div>
+   <p class="muted">Next you will submit your payment transaction details (simulated/test destination — do not send real money) and see how to track the decision.</p>`;
   const last=loanStep===7;
   return `<h1>Loan application</h1>${stepsBar}
   <form id="loanStepForm" novalidate><div class="card">${body}<p class="field-error" id="loanError" role="alert"></p></div>
   <div class="row">${loanStep>1?'<button type="button" class="btn secondary" data-action="loan-prev">Previous</button>'
-    :'<button type="button" class="btn secondary" data-action="nav" data-view="loans">Back to Loans</button>'}
+    :'<button type="button" class="btn secondary" data-action="nav" data-view="loans">Back to My Loans</button>'}
   <button class="btn" id="loanNextBtn">${last?'Submit application':loanStep===6?'Continue to submit':'Continue'}</button></div></form>`;}
 function currentLoan(){return S.loans.find(l=>l.id===currentLoanId)||S.loans[0];}
 function vLoanFee(){const l=currentLoan();
   if(!l)return `<h1>Application summary</h1><div class="card empty"><span class="big">🧾</span>No application found.
   <button class="btn" data-action="nav" data-view="loanApply">Apply for a Loan</button></div>`;
-  const b=L.feeBreakdown(l.amount,l.feePercent),n=receivingNumber(),test=L.isTestDestination(n);
+  const b=L.feeBreakdown(l.amount,l.feePercent);
   return `<h1>Application summary</h1>
   <div class="card"><div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
   <div class="listitem"><span class="muted">Requested loan</span><strong>${L.formatBWP(b.amount)}</strong></div>
   <div class="listitem"><span class="muted">Processing fee</span><strong>${b.feePercent}%</strong></div>
   <div class="listitem"><span class="muted">Fee amount</span><strong>${L.formatBWP(b.fee)}</strong></div>
   <div class="listitem"><span class="muted">Fee status</span><span class="pill warn">Not collected</span></div>
-  <div class="listitem"><span class="muted">Application status</span>${statusPill(l.status)}</div></div>
-  <div class="paybox"><div class="orange-brand"><div class="orange-mark">O</div>
-  <div><strong>Orange Money</strong><div class="muted small">Zaka receiving number · Orange Money is a third-party payment service; no official partnership or affiliation is claimed</div></div></div>
-  <div class="recipient">${esc(n)}</div>
-  ${test?`<p style="text-align:center"><span class="pill warn">Test destination</span></p>`:''}
-  ${receivingWarning()}
-  <p class="muted"><strong>Fee collection is disabled pending authorisation.</strong> Do not pay the ${L.formatBWP(b.fee)} fee to this or any other number. Paying a fee is not a condition of your application being reviewed, and no payment would guarantee approval.</p>
-  <button class="btn" disabled>Fee payment unavailable — pending authorisation</button>
+  <div class="listitem"><span class="muted">Application status</span>${statusPill(l.status)}</div>
+  ${l.paymentSubmission?`<div class="listitem"><span class="muted">Payment transaction</span><span><strong>${esc(l.paymentSubmission.transactionId)}</strong> · ${L.formatBWP(l.paymentSubmission.amount)} · ${statusPill(l.paymentSubmission.status)}</span></div>`:''}
+  ${loanTrackerHtml(l)}</div>
+  <div class="notice"><strong>Fee collection is disabled pending authorisation.</strong> The payment destination shown on the next screen (<strong>${L.DEMO_PAYMENT_NUMBER}</strong>) is a <strong>simulated/test demo number</strong> — do not send real money to it. Submitting transaction details records them for verification; it does not verify that a fee was paid and paying would not guarantee approval.</div>
+  ${l.status==='Pending Approval'&&!l.paymentSubmission
+    ?`<button class="btn" data-action="loan-payment" data-id="${esc(l.id)}">Submit payment details</button>`:''}
   <button class="btn navy" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>
-  <button class="btn secondary" data-action="nav" data-view="loans">Back to Loans</button></div>`;}
+  <button class="btn secondary" data-action="nav" data-view="loans">Back to My Loans</button>`;}
+function vLoanPayment(){const l=currentLoan();
+  if(!l)return `<h1>Submit payment details</h1><div class="card empty"><span class="big">🧾</span>No application found.
+  <button class="btn" data-action="nav" data-view="loanApply">Apply for a Loan</button></div>`;
+  const b=L.feeBreakdown(l.amount,l.feePercent);
+  if(l.paymentSubmission){const ps=l.paymentSubmission;
+    return `<h1>Payment details submitted</h1>${privacyNotice()}
+    <div class="card"><div class="successicon">◷</div>
+    <h2 style="text-align:center">Recorded for verification</h2>
+    <div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
+    <div class="listitem"><span class="muted">Transaction ID</span><strong>${esc(ps.transactionId)}</strong></div>
+    <div class="listitem"><span class="muted">Amount</span><strong>${L.formatBWP(ps.amount)}</strong></div>
+    <div class="listitem"><span class="muted">Date</span><strong>${new Date(ps.date).toLocaleString()}</strong></div>
+    <div class="listitem"><span class="muted">Payment status</span>${statusPill(ps.status)}</div>
+    <div class="listitem"><span class="muted">Application status</span>${statusPill(l.status)}</div>
+    ${loanTrackerHtml(l)}
+    <p class="muted">Your transaction details are <strong>Pending Verification</strong> — they are not verified as paid, no fee has been collected, and your balance has not changed. Your application is <strong>Pending Approval</strong>.</p></div>
+    <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">View application status</button>
+    <button class="btn secondary" data-action="nav" data-view="loans">Back to My Loans</button>`;}
+  const today=new Date().toISOString().slice(0,10);
+  return `<h1>Submit payment details</h1>${privacyNotice()}
+  <div class="paybox"><div class="orange-brand"><div class="orange-mark">O</div>
+  <div><strong>Orange Money payment</strong><div class="muted small">Demo destination · Orange Money is a third-party payment service; no official partnership or affiliation is claimed</div></div></div>
+  <div class="recipient">${L.DEMO_PAYMENT_NUMBER}</div>
+  <p style="text-align:center"><span class="pill warn">Simulated / test demo number</span></p>
+  <div class="notice"><strong>Simulated/test payment:</strong> <strong>${L.DEMO_PAYMENT_NUMBER}</strong> is a demo number, not a real Orange Money account. <strong>Do not send real money to this number.</strong> Fee collection is disabled pending authorisation — the ${L.formatBWP(b.fee)} fee (${b.feePercent}% of ${L.formatBWP(b.amount)}) is shown for transparency and is <strong>not collected</strong>. Enter the transaction ID below to record your payment details for verification; submitting does not verify payment, collect a fee, or guarantee approval.</div>
+  <div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
+  <div class="listitem"><span class="muted">Requested loan</span><strong>${L.formatBWP(b.amount)}</strong></div>
+  <div class="listitem"><span class="muted">Fee amount shown</span><strong>${L.formatBWP(b.fee)} — not collected</strong></div>
+  <form id="loanPaymentForm">
+  ${field('Payment amount (P)','amount','number',b.fee,'required min="0.01" step="0.01" inputmode="decimal"')}
+  <label>Transaction ID<span class="hint">6–30 letters, digits or hyphens, no spaces. Each transaction ID can only be submitted once.</span>
+  <input name="transactionId" type="text" required maxlength="30" autocomplete="off" placeholder="e.g. OM-123456789" data-sensitive="1"></label>
+  ${field('Payment date','date','date',today,'required')}
+  <p class="field-error" id="loanPaymentError" role="alert"></p>
+  <button class="btn">Submit transaction for verification</button></form>
+  <button class="btn secondary" data-action="loan-status" data-id="${esc(l.id)}">Track application instead</button>
+  <button class="btn secondary" data-action="nav" data-view="loans">Back to My Loans</button></div>`;}
 function vLoanStatus(){const l=currentLoan();
   if(!l)return `<h1>Loan status</h1><div class="card empty"><span class="big">▣</span>No application yet.
   <button class="btn" data-action="nav" data-view="loanApply">Apply for a Loan</button></div>`;
   const b=L.feeBreakdown(l.amount,l.feePercent);
-  const flow=['Submitted','Under Review','Approved'];
-  const idx=l.status==='Rejected'?-1:Math.max(0,flow.indexOf(l.status));
-  return `<h1>Application status</h1>
-  <div class="card"><div class="successicon">${l.status==='Rejected'?'✕':l.status==='Approved'?'✓':'◷'}</div>
+  const reason=l.decisionReason||l.holdReason||l.adminNote||'';
+  const next=l.status==='Approved – Not Disbursed'
+    ?'Your application is approved and awaiting disbursement. Approval alone has not credited your wallet — you will be notified when the loan is disbursed.'
+    :l.status==='Disbursed'?'Your loan has been disbursed to your wallet. Repayments are recorded as Pending Verification and reduce your loan balance only after verification.'
+    :l.status==='Rejected'?'This application was not approved. You may apply again when your circumstances change.'
+    :l.status==='On Hold'?'Your application is On Hold — more information is required. '+(reason?'Reason: '+reason+' ':'')+'Please check your notifications or contact support via Help.'
+    :'Your application is Pending Approval and being assessed. No fee is payable while you wait, and submitting payment details does not guarantee approval.';
+  return `<h1>Application status</h1>${privacyNotice()}
+  <div class="card"><div class="successicon">${l.status==='Rejected'?'✕':l.status==='Disbursed'?'✓':l.status==='On Hold'?'!':'◷'}</div>
   <h2 style="text-align:center">${esc(l.status)}</h2>
   <div class="listitem"><span class="muted">Application reference</span><strong>${esc(l.id)}</strong></div>
   <div class="listitem"><span class="muted">Requested amount</span><strong>${L.formatBWP(l.amount)}</strong></div>
   <div class="listitem"><span class="muted">Fee (${b.feePercent}%)</span><strong>${L.formatBWP(b.fee)} — not collected</strong></div>
   <div class="listitem"><span class="muted">Submission date</span><strong>${new Date(l.date).toLocaleString()}</strong></div>
-  ${l.adminNote?`<div class="listitem"><span class="muted">Note</span><span>${esc(l.adminNote)}</span></div>`:''}</div>
+  ${l.paymentSubmission?`<div class="listitem"><span class="muted">Payment transaction</span><span><strong>${esc(l.paymentSubmission.transactionId)}</strong> · ${L.formatBWP(l.paymentSubmission.amount)} · ${new Date(l.paymentSubmission.date).toLocaleDateString()} · ${statusPill(l.paymentSubmission.status)}</span></div>`:''}
+  ${l.disbursedAt?`<div class="listitem"><span class="muted">Disbursed</span><strong>${new Date(l.disbursedAt).toLocaleString()}${l.disbursementReference?' · '+esc(l.disbursementReference):''}</strong></div>`:''}
+  ${reason?`<div class="listitem"><span class="muted">Note</span><span>${esc(reason)}</span></div>`:''}</div>
   <div class="card timeline"><h3>Progress</h3>
-  ${flow.map((f,i)=>`<div class="listitem"><span>${i<=idx?'●':'○'} ${f}</span>${i===idx?statusPill('Current'):''}</div>`).join('')}
-  ${idx===-1?`<div class="listitem"><span>✕ Rejected</span>${statusPill(l.status)}</div>`:''}
-  <p class="muted"><strong>Next steps:</strong> ${l.status==='Approved'
-    ?'Your application is approved. Disbursement is arranged separately after verification — approval alone has not credited your wallet.'
-    :l.status==='Rejected'?'This application was not approved. You may apply again when your circumstances change.'
-    :'Your application is being reviewed. The recorded status here is the source of truth; no fee is payable while you wait.'}</p></div>
+  ${loanTrackerHtml(l)}
+  <p class="muted"><strong>Next steps:</strong> ${esc(next)}</p></div>
+  <div class="card"><h3>Status history</h3>${loanHistoryHtml(l)}</div>
+  ${l.status==='Pending Approval'&&!l.paymentSubmission?`<button class="btn" data-action="loan-payment" data-id="${esc(l.id)}">Submit payment details</button>`:''}
   <button class="btn secondary" data-action="loan-fee" data-id="${esc(l.id)}">View fee summary</button>
-  <button class="btn secondary" data-action="nav" data-view="loans">Back to Loans</button>`;}
+  <button class="btn secondary" data-action="nav" data-view="loans">Back to My Loans</button>`;}
 
 /* ---------- Savings / rewards ---------- */
 function vInvest(){return `<h1>Savings & investments</h1>
@@ -642,8 +772,11 @@ function vProfile(){const u=S.user;
   <div class="listitem"><span>Phone</span><span>${esc(L.maskPhone(u.phone))}</span></div>
   <div class="listitem"><span>Registered Orange Money</span><span>${registeredOrange()?esc(L.maskPhone(registeredOrange().number)):'Not set'}</span></div>
   <div class="listitem"><span>Identity status</span>${statusPill('Unverified')}</div></div>
+  ${privacyNotice()}${installCard()}
   <div class="card"><button class="btn secondary" data-action="edit-profile">👤 Profile</button>
-  ${[['accounts','🏦 Financial Accounts'],['transfer','⇄ Transfer'],['investments','↗ Savings & Investments'],['rewards','★ Rewards'],['education','🎓 Financial Education'],['about','ℹ About Zaka'],['help','❓ Help'],['settings','⚙ App Settings']]
+  ${[['loans','▣ My Loans'],['wallet','◉ Wallet'],['withdraw','⇪ Withdraw'],['transactions','🧾 Transactions'],
+     ['notifications','🔔 Notifications'+(L.unreadNotificationCount(S.notifications)?' ('+L.unreadNotificationCount(S.notifications)+' unread)':'')],
+     ['accounts','🏦 Financial Accounts'],['transfer','⇄ Transfer'],['investments','↗ Savings & Investments'],['rewards','★ Rewards'],['education','🎓 Financial Education'],['about','ℹ About Zaka'],['help','❓ Help'],['settings','⚙ App Settings']]
     .map(([v,t])=>`<button class="btn secondary" data-action="nav" data-view="${v}">${t}</button>`).join('')}
   <button class="btn navy" data-action="lock">Close and Lock</button>
   <button class="btn danger" data-action="logout">Logout</button></div>`;}
@@ -678,7 +811,7 @@ function vAccounts(){const reg=registeredOrange();
   <div class="card"><h2>Bank account</h2>
   <div class="notice"><strong>Not available.</strong> Zaka does not offer a bank account in this app, and its licensing status has not been independently verified. Your wallet balance is a Zaka account balance, not a bank deposit.</div></div>`;}
 function vTx(){const cats=['All',...L.TX_CATEGORIES];
-  return `<h1>Transactions</h1><p class="muted">Your recorded requests and verified movements, with references. Pending items have not moved money yet.</p>
+  return `<h1>Transactions</h1>${privacyNotice()}<p class="muted">Your recorded requests and verified movements, with references. Pending items have not moved money yet.</p>
   <div class="card"><label>Search<input id="txSearch" placeholder="Search type, reference, description"></label>
   <div class="row"><label>From<input id="txFrom" type="date"></label><label>To<input id="txTo" type="date"></label></div>
   <div class="chips">${cats.map(c=>`<button class="chip ${txFilter===c?'active':''}" data-action="tx-filter" data-cat="${c}">${c}</button>`).join('')}</div>
@@ -688,10 +821,15 @@ function renderTxList(){const el=$('#txList');if(!el)return;
   const list=S.transactions.filter(t=>(txFilter==='All'||t.category===txFilter)&&
     (!q||JSON.stringify(t).toLowerCase().includes(q))&&(!from||t.date.slice(0,10)>=from)&&(!to||t.date.slice(0,10)<=to));
   el.innerHTML=list.length?list.map(txRow).join(''):'<div class="empty"><span class="big">🧾</span>No transactions found</div>';}
-function vNotifications(){return `<h1>Notifications</h1>
+const NOTIF_ICONS={application_submitted:'▣',transaction_received:'🧾',
+  application_pending:'◷',loan_approved:'✓',awaiting_disbursement:'◷',
+  loan_disbursed:'💰',withdrawal_received:'⇪',withdrawal_completed:'✓',
+  withdrawal_failed:'✕',loan_rejected:'✕',loan_on_hold:'!',info_required:'!'};
+function vNotifications(){const unread=L.unreadNotificationCount(S.notifications);
+  return `<h1>Notifications${unread?` <span class="pill warn">${unread} unread</span>`:''}</h1>
   <button class="btn secondary" data-action="notif-read-all">Mark all read</button>
-  <div class="card">${S.notifications.length?S.notifications.map((n,i)=>`<div class="listitem"><div>
-  <strong>${n.read?'':'● '}${esc(n.title)}</strong><div class="muted small">${esc(n.body)}<br>${new Date(n.date).toLocaleString()}</div></div>
+  <div class="card">${S.notifications.length?S.notifications.map((n,i)=>`<div class="listitem notif ${n.read?'':'unread'}"><div>
+  <strong>${n.read?'':'● '}${NOTIF_ICONS[n.type]||'🔔'} ${esc(n.title)}</strong><div class="muted small">${esc(n.body)}<br>${new Date(n.date).toLocaleString()}${n.reference?' · '+esc(n.reference):''}</div></div>
   ${n.read?'':`<button class="btn smallbtn" data-action="notif-read" data-i="${i}">Read</button>`}</div>`).join('')
   :'<p class="muted">No notifications yet.</p>'}</div>`;}
 
@@ -868,7 +1006,7 @@ function bindForms(){
     const ref=depositDraft.reference;
     const t=addTx('Deposit','Deposits',amt,'Pending Verification',
       'Deposit '+ref+' to receiving number '+receivingNumber()+
-      (L.isTestDestination(receivingNumber())?' (test destination — do not send real money)':'')+
+      (L.isTestDestination(receivingNumber())?' (simulated/test destination — do not send real money)':'')+
       (d.providerRef?(' · Orange Money ID '+d.providerRef):'')+
       '. Awaiting verification; balance not credited yet.','deposit:'+ref);
     notify('Deposit pending verification',`${L.formatBWP(amt)} · Reference ${ref}. Your balance will be credited only after verification.`);
@@ -880,7 +1018,7 @@ function bindForms(){
   on('#withdrawForm',e=>{e.preventDefault();const amt=Number(formData(e.target).amount);
     if(S.suspended)return toast('Account suspended — contact support');
     if(!registeredOrange())return toast('Add a registered Orange Money number first');
-    const v=L.validateWithdrawal(amt,S.wallet,S.config.withdrawalMin);
+    const v=L.validateWithdrawal(amt,S.wallet,S.config.withdrawalMin,S.config.withdrawalMax);
     if(!v.ok)return toast(v.error);
     reviewWithdraw(v.amount);});
 
@@ -923,18 +1061,48 @@ function bindForms(){
     if(loanStep<7){loanStep++;render();return;}
     if(S.suspended)return err('Account suspended — contact support.');
     const loan={...loanData,amount:Number(loanData.amount),id:L.reference('ZK'),
-      status:'Submitted',feePercent:S.config.feePercent,feeCollected:false,
+      status:'Pending Approval',feePercent:S.config.feePercent,feeCollected:false,
+      paymentSubmission:null,
+      history:[{from:null,to:'Pending Approval',status:'Pending Approval',reason:null,
+        note:'Application submitted',actor:null,at:new Date().toISOString(),date:new Date().toISOString()}],
       date:new Date().toISOString(),adminNote:'',identityStatus:'Unverified'};
     S.loans.unshift(loan);currentLoanId=loan.id;
     S.user.dob=loanData.dob||S.user.dob;S.user.omang=loanData.omang||S.user.omang;
     S.user.email=loanData.email||S.user.email;
-    addTx('Loan application','Loans',0,'Submitted',
+    addTx('Loan application','Loans',0,'Pending Approval',
       'Application '+loan.id+' for '+L.formatBWP(loan.amount)+'. Fee '+loan.feePercent+
-      '% shown, not collected. Awaiting review.');
-    notify('Loan application submitted',`Reference ${loan.id}. Status: Submitted. No fee was collected.`);
-    loanStep=1;loanData={};save();toast('Application submitted');go('loanFee');});
+      '% shown, not collected. Awaiting approval decision.');
+    notifyEvent('application_submitted',{amount:loan.amount,reference:loan.id});
+    loanStep=1;loanData={};save();toast('Application submitted — Pending Approval');go('loanPayment');});
   const amtEl=$('#loanAmount');
   if(amtEl)amtEl.addEventListener('input',()=>{$('#feeBox').innerHTML=feeText(amtEl.value);});
+
+  on('#loanPaymentForm',e=>{e.preventDefault();const d=formData(e.target),l=currentLoan();
+    const err=m=>{const el=$('#loanPaymentError');if(el)el.textContent=m;toast(m);};
+    if(!l)return err('No application found.');
+    if(S.suspended)return err('Account suspended — contact support.');
+    // Duplicate prevention across every account on this device.
+    const result=L.submitLoanPayment(l,{transactionId:d.transactionId,
+      amount:Number(d.amount),date:d.date?new Date(d.date+'T12:00:00').toISOString():undefined},
+      DB.accounts);
+    if(!result.ok)return err(result.error);
+    const ps=result.paymentSubmission;
+    // Amount 0 on the ledger row: no money has moved and verifying this
+    // record must never credit/debit the wallet. The submitted amount is
+    // kept on the loan's paymentSubmission and in the description.
+    addTx('Loan payment details submitted','Loan Fees',0,'Pending Verification',
+      'Transaction '+ps.transactionId+' · '+L.formatBWP(ps.amount)+
+      ' · simulated/test destination '+L.DEMO_PAYMENT_NUMBER+
+      ' · application '+l.id+'. Awaiting verification; fee not collected and balance unchanged.',
+      'loanpay:'+ps.transactionId);
+    result.notifications.forEach(n=>S.notifications.unshift({id:L.reference('ZK-N'),...n}));
+    save();render();
+    modal(`<div class="successicon">◷</div><h2>Transaction details received</h2>
+    <p>Application <strong>${esc(l.id)}</strong><br>Transaction ID <strong>${esc(ps.transactionId)}</strong><br>
+    Amount <strong>${L.formatBWP(ps.amount)}</strong><br>Date <strong>${new Date(ps.date).toLocaleString()}</strong><br>
+    Payment status ${statusPill(ps.status)}<br>Application status ${statusPill(l.status)}</p>
+    <p class="muted">Recorded for verification only — not verified as paid, no fee collected, and your balance has not changed. The destination was a simulated/test demo number; do not send real money to it.</p>
+    <button class="btn" data-action="loan-status" data-id="${esc(l.id)}">Track application</button>`);});
 
   on('#repayForm',e=>{e.preventDefault();const a=Number(formData(e.target).amount);
     const v=L.validatePayment(a,S.wallet);if(!v.ok)return toast(v.error);
@@ -1027,6 +1195,15 @@ document.addEventListener('click',async e=>{
     closeModal();go(el.dataset.view);}
   else if(a==='close-modal'||(a==='modal-back'&&e.target===el))closeModal();
   else if(a==='toggle-balance'){showBalance=!showBalance;render();}
+  else if(a==='toggle-password'){const input=document.querySelector(`input[name="${el.dataset.target}"]`);
+    if(input){const show=input.type==='password';input.type=show?'text':'password';
+      el.textContent=show?'Hide':'Show';el.setAttribute('aria-pressed',String(show));input.focus();}}
+  else if(a==='install-app'){if(deferredInstallPrompt){deferredInstallPrompt.prompt();
+      const choice=await deferredInstallPrompt.userChoice.catch(()=>null);
+      if(choice&&choice.outcome==='accepted'){deferredInstallPrompt=null;toast('Zaka installed');}
+      else{installDismissed=true;toast('Install dismissed — you can install later from your browser menu');}
+      render();}}
+  else if(a==='dismiss-install'){installDismissed=true;render();}
   else if(a==='add-money'){depositDraft={reference:L.reference('ZK-DEP'),amount:''};closeModal();go('deposit');}
   else if(a==='update-orange'){const reg=registeredOrange();
     simpleFormModal('Update registered Orange Money','orangeUpdateForm',
@@ -1036,12 +1213,12 @@ document.addEventListener('click',async e=>{
     '<p class="muted small">Your PIN is checked on this device. The new number remains unverified until checked.</p>',
     'Update number');}
   else if(a==='confirm-withdraw'){const d=withdrawDraft;if(!d)return;const reg=registeredOrange();
-    const v=L.validateWithdrawal(d.amount,S.wallet,S.config.withdrawalMin);
+    const v=L.validateWithdrawal(d.amount,S.wallet,S.config.withdrawalMin,S.config.withdrawalMax);
     if(!v.ok){closeModal();return toast(v.error);}
     const t=addTx('Withdrawal','Withdrawals',-d.amount,'Pending Processing',
       'Withdrawal request '+d.reference+' to registered Orange Money '+L.maskPhone(reg.number)+
       '. Awaiting processing; balance not deducted and no money sent yet.','withdraw:'+d.reference);
-    notify('Withdrawal pending processing',`${L.formatBWP(d.amount)} · Reference ${d.reference}. Your balance will be deducted only when processed.`);
+    notifyEvent('withdrawal_received',{amount:d.amount,reference:d.reference});
     withdrawDraft=null;save();
     pendingModal('Withdrawal request submitted',t.id,d.amount,
       {status:'Pending Processing',body:'No money has been sent and your balance has not changed. Funds are deducted only when the withdrawal is processed after verification.'});}
@@ -1064,6 +1241,7 @@ document.addEventListener('click',async e=>{
     loanStep=Math.max(1,loanStep-1);render();}
   else if(a==='loan-status'){currentLoanId=el.dataset.id;closeModal();go('loanStatus');}
   else if(a==='loan-fee'){currentLoanId=el.dataset.id;closeModal();go('loanFee');}
+  else if(a==='loan-payment'){currentLoanId=el.dataset.id;closeModal();go('loanPayment');}
   else if(a==='savings-deposit')amountModal('Deposit to savings','save-deposit');
   else if(a==='savings-withdraw')amountModal('Withdraw from savings','save-withdraw');
   else if(a==='goal-delete'){S.goals.splice(i,1);save();render();}
@@ -1141,7 +1319,7 @@ if('serviceWorker' in navigator){
     if(hadController&&!swReloaded){swReloaded=true;window.location.reload();}
   });
   window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('service-worker.js?v=9',{updateViaCache:'none'})
+    navigator.serviceWorker.register('service-worker.js?v=10',{updateViaCache:'none'})
       .then(reg=>reg.update()).catch(()=>{});
   });
 }
@@ -1161,5 +1339,13 @@ function installCopyProtection(){
   document.addEventListener('dragstart',e=>{if(!editable(e.target))block(e);});
 }
 installCopyProtection();
-view='welcome';
+/* PWA install prompt: keep the browser's deferred prompt and offer an
+   in-app Install button (welcome/home/profile) instead of an automatic
+   banner. Standalone display is set in manifest.webmanifest. */
+window.addEventListener('beforeinstallprompt',e=>{
+  e.preventDefault();deferredInstallPrompt=e;installDismissed=false;
+  if(['welcome','home','profile'].includes(view))render();
+});
+window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;render();});
+view='splash';
 render();
